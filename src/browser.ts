@@ -26,10 +26,10 @@ function envMs(name: string, fallback: number): number {
 }
 
 // Chrome closes after this idle time. No process stays in the background.
-const IDLE_SHUTDOWN_MS = envMs("READ_WEBPAGE_IDLE_MS", 60_000);
+const IDLE_SHUTDOWN_MS = envMs("READANY_IDLE_MS", 60_000);
 
 // Time limit for one read. A page that hangs cannot hold the call forever.
-const DEADLINE_MS = envMs("READ_WEBPAGE_DEADLINE_MS", 45_000);
+const DEADLINE_MS = envMs("READANY_DEADLINE_MS", 45_000);
 
 // Maximum number of pages open at the same time. Other reads wait in line.
 const MAX_PAGES = 5;
@@ -42,7 +42,7 @@ const LAUNCH_ARGS = [
 ];
 
 // The Chrome sandbox is on by default. Turn it off only in a container that does not support it.
-if (process.env.READ_WEBPAGE_NO_SANDBOX === "1") {
+if (process.env.READANY_NO_SANDBOX === "1") {
   LAUNCH_ARGS.push("--no-sandbox");
 }
 
@@ -56,7 +56,7 @@ function errorText(err: unknown): string {
  */
 async function downloadChrome(): Promise<void> {
   const cli = fileURLToPath(import.meta.resolve("puppeteer/internal/node/cli.js"));
-  console.error("read-webpage: Chrome is missing, downloading it once");
+  console.error("readany: Chrome is missing, downloading it once");
   // stdout carries the MCP protocol, so the child must not write to it.
   const child = spawn(process.execPath, [cli, "browsers", "install", "chrome"], { stdio: "ignore" });
   const code = await new Promise<number | null>((resolve, reject) => {
@@ -74,7 +74,7 @@ async function downloadChrome(): Promise<void> {
 
 /** Starts Chrome once more to read its own error text. The pipe connection hides that text. */
 async function chromeComplaint(path: string): Promise<string> {
-  const profile = await mkdtemp(join(tmpdir(), "read-webpage-"));
+  const profile = await mkdtemp(join(tmpdir(), "readany-"));
   const args = [...LAUNCH_ARGS, "--headless", "--dump-dom", `--user-data-dir=${profile}`, "about:blank"];
   try {
     const stderr = await promisify(execFile)(path, args, { timeout: 10_000 }).then(
@@ -96,7 +96,7 @@ async function launchError(err: unknown): Promise<Error> {
   const advice = /sandbox/i.test(reason)
     ? "This system does not let this Chrome use its sandbox. " +
       "On a desktop, install Google Chrome and set PUPPETEER_EXECUTABLE_PATH to it, for example /usr/bin/google-chrome. " +
-      "In a container, set READ_WEBPAGE_NO_SANDBOX=1."
+      "In a container, set READANY_NO_SANDBOX=1."
     : /shared libraries/i.test(reason)
       ? "System libraries are missing. On Debian or Ubuntu, run: sudo npx puppeteer browsers install chrome --install-deps"
       : process.env.PUPPETEER_EXECUTABLE_PATH

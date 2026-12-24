@@ -2,9 +2,9 @@ import { execFileSync, spawn } from "node:child_process";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 
-// To test another build, set READ_WEBPAGE_TEST_SERVER to its path.
+// To test another build, set READANY_TEST_SERVER to its path.
 const SERVER =
-  process.env.READ_WEBPAGE_TEST_SERVER ?? fileURLToPath(new URL("../dist/index.js", import.meta.url));
+  process.env.READANY_TEST_SERVER ?? fileURLToPath(new URL("../dist/index.js", import.meta.url));
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -47,7 +47,7 @@ export async function startServer(env = {}) {
     request,
     async read(url, args = {}) {
       const started = Date.now();
-      const reply = await request("tools/call", { name: "read_webpage", arguments: { url, ...args } });
+      const reply = await request("tools/call", { name: "readany", arguments: { url, ...args } });
       return {
         text: reply.result?.content?.[0]?.text ?? JSON.stringify(reply.error),
         isError: !!reply.result?.isError || !!reply.error,

@@ -103,12 +103,12 @@ function sliceEnd(content: string, start: number, length: number): number {
 }
 
 // ---- MCP server ----
-const server = new McpServer({ name: "read-webpage", version });
+const server = new McpServer({ name: "readany", version });
 
 server.registerTool(
-  "read_webpage",
+  "readany",
   {
-    title: "Read Webpage",
+    title: "Read a web page, PDF or video",
     description:
       "Open a URL in a headless, stealth-mode Chrome and return the page as Markdown. " +
       "JavaScript runs, and localhost addresses work too. " +
@@ -226,7 +226,7 @@ process.stdout.on("error", () => void shutdown(0));
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
-  console.error(`read-webpage MCP server ${version} is running on stdio`);
+  console.error(`readany MCP server ${version} is running on stdio`);
 }
 
 main().catch((err) => {

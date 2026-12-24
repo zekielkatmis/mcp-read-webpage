@@ -37,7 +37,7 @@ jobs:
         run: PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome node test/first-read.mjs
       - name: First read without the sandbox
         if: runner.os == 'Linux'
-        run: READ_WEBPAGE_NO_SANDBOX=1 node test/first-read.mjs
+        run: READANY_NO_SANDBOX=1 node test/first-read.mjs
       - name: Allow the Chrome sandbox for the tests
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0

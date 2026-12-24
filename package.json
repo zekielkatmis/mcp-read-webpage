@@ -1,16 +1,16 @@
 {
-  "name": "mcp-read-webpage",
-  "version": "1.4.1",
-  "mcpName": "io.github.zekielkatmis/read-webpage",
+  "name": "readany-mcp",
+  "version": "2.0.0",
+  "mcpName": "io.github.zekielkatmis/readany",
   "description": "MCP server that reads web pages, PDF files and video transcripts in headless Chrome and returns clean Markdown in parts that fit an agent's context",
   "license": "MIT",
   "author": "zekielkatmis",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/zekielkatmis/mcp-read-webpage.git"
+    "url": "git+https://github.com/zekielkatmis/readany-mcp.git"
   },
-  "homepage": "https://github.com/zekielkatmis/mcp-read-webpage#readme",
-  "bugs": "https://github.com/zekielkatmis/mcp-read-webpage/issues",
+  "homepage": "https://github.com/zekielkatmis/readany-mcp#readme",
+  "bugs": "https://github.com/zekielkatmis/readany-mcp/issues",
   "keywords": [
     "mcp",
     "mcp-server",
@@ -27,7 +27,7 @@
   ],
   "type": "module",
   "bin": {
-    "mcp-read-webpage": "dist/index.js"
+    "readany-mcp": "dist/index.js"
   },
   "files": [
     "dist"

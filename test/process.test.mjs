@@ -31,7 +31,7 @@ describe("process handling", { concurrency: true }, () => {
   });
 
   test("a page that hangs stops at the time limit and the next read works", async () => {
-    const own = await startServer({ READ_WEBPAGE_DEADLINE_MS: "6000" });
+    const own = await startServer({ READANY_DEADLINE_MS: "6000" });
     try {
       // The limit starts after Chrome is open, so do not count a slow start.
       await own.read(`${site.base}/ok`);
@@ -45,10 +45,10 @@ describe("process handling", { concurrency: true }, () => {
   });
 
   test("a failed start explains itself, and the idle shutdown works after the next start", { skip: noShell }, async () => {
-    const dir = mkdtempSync(join(tmpdir(), "read-webpage-"));
+    const dir = mkdtempSync(join(tmpdir(), "readany-"));
     const wrapper = join(dir, "chrome");
     const real = process.env.PUPPETEER_EXECUTABLE_PATH ?? (await puppeteer.executablePath());
-    const own = await startServer({ PUPPETEER_EXECUTABLE_PATH: wrapper, READ_WEBPAGE_IDLE_MS: "1500" });
+    const own = await startServer({ PUPPETEER_EXECUTABLE_PATH: wrapper, READANY_IDLE_MS: "1500" });
     try {
       const failed = await own.read(`${site.base}/ok`);
       assert.equal(failed.isError, true);
@@ -68,12 +68,12 @@ describe("process handling", { concurrency: true }, () => {
   });
 
   test("a blocked sandbox and missing libraries are named", { skip: noShell }, async () => {
-    const dir = mkdtempSync(join(tmpdir(), "read-webpage-"));
+    const dir = mkdtempSync(join(tmpdir(), "readany-"));
     const wrapper = join(dir, "chrome");
     const own = await startServer({ PUPPETEER_EXECUTABLE_PATH: wrapper });
     try {
       for (const [complaint, advice] of [
-        ["[1:1:FATAL:zygote_host_impl_linux.cc] No usable sandbox! More text.", /No usable sandbox[\s\S]*google-chrome[\s\S]*READ_WEBPAGE_NO_SANDBOX=1/],
+        ["[1:1:FATAL:zygote_host_impl_linux.cc] No usable sandbox! More text.", /No usable sandbox[\s\S]*google-chrome[\s\S]*READANY_NO_SANDBOX=1/],
         ["chrome: error while loading shared libraries: libnss3.so: not found", /libnss3\.so[\s\S]*--install-deps/],
       ]) {
         writeFileSync(wrapper, `#!/bin/sh\necho "${complaint}" >&2\nexit 1\n`);
@@ -89,7 +89,7 @@ describe("process handling", { concurrency: true }, () => {
   });
 
   test("a missing Chrome is reported when downloads are turned off", async () => {
-    const cache = mkdtempSync(join(tmpdir(), "read-webpage-"));
+    const cache = mkdtempSync(join(tmpdir(), "readany-"));
     const own = await startServer({
       PUPPETEER_EXECUTABLE_PATH: undefined,
       PUPPETEER_CACHE_DIR: cache,

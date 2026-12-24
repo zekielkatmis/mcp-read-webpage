@@ -1,7 +1,10 @@
-# mcp-read-webpage
+# readany-mcp
 
 An MCP server with one tool: it opens a web page in headless Chrome and returns clean
 Markdown. It also reads PDF files and video transcripts. It is made for AI agents.
+
+Up to version 1.4.0 this project had the name `mcp-read-webpage`. See
+[Changes from mcp-read-webpage](#changes-from-mcp-read-webpage).
 
 - **It fits the context.** Long pages come in parts of 40,000 characters. The agent asks for
   the next part only if it needs it.
@@ -23,7 +26,7 @@ Ubuntu, read [Linux](#linux) first.
 ### Claude Code
 
 ```bash
-claude mcp add -s user read-webpage -- npx -y mcp-read-webpage
+claude mcp add -s user readany -- npx -y readany-mcp
 ```
 
 ### Other clients
@@ -33,9 +36,9 @@ Add this to the MCP configuration of your client:
 ```json
 {
   "mcpServers": {
-    "read-webpage": {
+    "readany": {
       "command": "npx",
-      "args": ["-y", "mcp-read-webpage"]
+      "args": ["-y", "readany-mcp"]
     }
   }
 }
@@ -54,15 +57,15 @@ fails with `No usable sandbox`. Choose the fix for your system:
   use it:
 
   ```bash
-  claude mcp add -s user read-webpage -e PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome -- npx -y mcp-read-webpage
+  claude mcp add -s user readany -e PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome -- npx -y readany-mcp
   ```
 
-- **Container:** set `READ_WEBPAGE_NO_SANDBOX=1`. This turns off a protection against harmful
+- **Container:** set `READANY_NO_SANDBOX=1`. This turns off a protection against harmful
   pages, so do not use it on a desktop.
 
 ## Tool
 
-**read_webpage**
+**readany**
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -193,12 +196,20 @@ Set these as environment variables.
 | `PUPPETEER_EXECUTABLE_PATH` | Path of the Chrome to use. |
 | `PUPPETEER_CACHE_DIR` | Folder for the downloaded Chrome. The default is `~/.cache/puppeteer`. |
 | `PUPPETEER_SKIP_DOWNLOAD` | `1` turns the Chrome download off. |
-| `READ_WEBPAGE_IDLE_MS` | Chrome closes after this idle time. The default is 60000. |
-| `READ_WEBPAGE_DEADLINE_MS` | Time limit for one read. The default is 45000. |
-| `READ_WEBPAGE_NO_SANDBOX` | `1` turns the Chrome sandbox off. Use it only in a container that does not support the sandbox. |
+| `READANY_IDLE_MS` | Chrome closes after this idle time. The default is 60000. |
+| `READANY_DEADLINE_MS` | Time limit for one read. The default is 45000. |
+| `READANY_NO_SANDBOX` | `1` turns the Chrome sandbox off. Use it only in a container that does not support the sandbox. |
 
 At most 5 pages are open at the same time. Other reads wait in line. When the client
 disconnects, the server and Chrome close.
+
+## Changes from mcp-read-webpage
+
+- The npm package is `readany-mcp`. Replace `mcp-read-webpage` in the configuration of your
+  client.
+- The tool has the name `readany`, not `read_webpage`. Update permission rules that name the
+  tool.
+- The settings start with `READANY_`, not `READ_WEBPAGE_`.
 
 ## Development
 
