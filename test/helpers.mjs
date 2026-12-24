@@ -1,0 +1,218 @@
+import { execFileSync, spawn } from "node:child_process";
+import http from "node:http";
+import { fileURLToPath } from "node:url";
+
+// Başka bir derlemeyi denemek için READ_WEBPAGE_TEST_SERVER değişkenine yolunu yazın.
+const SERVER =
+  process.env.READ_WEBPAGE_TEST_SERVER ?? fileURLToPath(new URL("../dist/index.js", import.meta.url));
+
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** MCP sunucusunu stdio üzerinden başlatır ve küçük bir istemci döndürür. */
+export async function startServer(env = {}) {
+  const child = spawn(process.execPath, [SERVER], {
+    env: { ...process.env, ...env },
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  const pending = new Map();
+  let buffer = "";
+  let nextId = 0;
+  child.stdout.on("data", (chunk) => {
+    buffer += chunk;
+    let end;
+    while ((end = buffer.indexOf("\n")) >= 0) {
+      const message = JSON.parse(buffer.slice(0, end));
+      buffer = buffer.slice(end + 1);
+      pending.get(message.id)?.(message);
+      pending.delete(message.id);
+    }
+  });
+  const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  const request = (method, params) =>
+    new Promise((resolve) => {
+      nextId += 1;
+      pending.set(nextId, resolve);
+      send({ id: nextId, method, params });
+    });
+
+  await request("initialize", {
+    protocolVersion: "2024-11-05",
+    capabilities: {},
+    clientInfo: { name: "test", version: "1" },
+  });
+  send({ method: "notifications/initialized" });
+
+  return {
+    child,
+    request,
+    async read(url, args = {}) {
+      const started = Date.now();
+      const reply = await request("tools/call", { name: "read_webpage", arguments: { url, ...args } });
+      return {
+        text: reply.result?.content?.[0]?.text ?? JSON.stringify(reply.error),
+        isError: !!reply.result?.isError || !!reply.error,
+        seconds: (Date.now() - started) / 1000,
+      };
+    },
+    async stop() {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill("SIGTERM");
+      await exited;
+    },
+  };
+}
+
+/** Verilen sürecin altındaki bütün süreçlerin kimliklerini döndürür. */
+export function descendants(rootPid) {
+  const rows = execFileSync("ps", ["-axo", "pid=,ppid="])
+    .toString()
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/).map(Number));
+  const found = [];
+  const queue = [rootPid];
+  while (queue.length > 0) {
+    const parent = queue.shift();
+    for (const [pid, ppid] of rows) {
+      if (ppid === parent) {
+        found.push(pid);
+        queue.push(pid);
+      }
+    }
+  }
+  return found;
+}
+
+export function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function waitUntilDead(pids, ms) {
+  const giveUpAt = Date.now() + ms;
+  while (pids.some(isAlive) && Date.now() < giveUpAt) await sleep(100);
+  return pids.filter(isAlive);
+}
+
+const prose = (count) => `<p>${"lorem ipsum dolor sit amet ".repeat(count)}</p>`;
+
+const PAGES = {
+  "/ok": "<title>OK</title><p>OK_CONTENT</p>",
+  "/target": `<title>Target</title><p>TARGET_CONTENT</p>${prose(5)}`,
+  "/login": "<title>Login</title><p>Please sign in</p>",
+
+  "/articles":
+    "<article><h2>Post one</h2><p>Body one</p></article>" +
+    "<article><h2>Post two</h2><p>Body two</p></article>" +
+    "<article><h2>Post three</h2><p>Body three</p></article>",
+  "/emptymain": `<main id="app"></main><div>SIBLING_TEXT ${prose(5)}</div>`,
+  "/product": `<h1>PRODUCT_TITLE</h1><div>Price 499</div><main>${prose(25)}</main>`,
+  "/docs": `<aside>${'<a href="/x">SIDE_LINK</a> '.repeat(300)}</aside><main><h1>DOC_TITLE</h1>${prose(60)}</main>`,
+
+  "/hidden":
+    `<style>.h{display:none}</style><p>VISIBLE</p>${prose(5)}<p style="display:none">INLINE_HIDDEN</p>` +
+    '<p class="h">CLASS_HIDDEN</p><p hidden>ATTR_HIDDEN</p><dialog>DIALOG_CLOSED</dialog>' +
+    '<p style="visibility:hidden">VIS_HIDDEN</p><details><summary>S</summary>DETAILS_TEXT</details>' +
+    "<select><option>Size S</option><option>Size M</option></select>",
+  "/hiddenbody": `<style>body{display:none}</style><p>REVEALED_LATER</p>${prose(5)}`,
+  "/shadow":
+    `${prose(5)}<x-a><span>SLOTTED</span></x-a><script>customElements.define("x-a",class extends HTMLElement{` +
+    'constructor(){super();this.attachShadow({mode:"open"}).innerHTML="<p>SHADOW_TEXT <a href=rel/y>L</a></p><slot></slot>"}})</script>',
+
+  "/links":
+    `<base href="/docs/">${prose(5)}<p><a href="guide.html">Guide</a> <a href="/abs">Abs</a> ` +
+    '<a href="/wiki/A_(b)">Paren</a> <a href="#sec">Anchor</a> <a href="javascript:void(0)">Script</a></p>' +
+    '<a href="/camp-42"><img src="/a.png" alt=""></a>' +
+    `<a href="/p/1"><div><img src="data:image/png;base64,${"A".repeat(100_000)}" alt="Phone X"></div>` +
+    "<h3>Brand Phone X</h3><div>4</div><div>449 TL</div></a>",
+  "/code":
+    `${prose(5)}<pre>def f(x):\n    return x*2\n# not a heading</pre><pre>br1<br>br2</pre>` +
+    '<pre><div>div1</div><div>div2</div></pre><pre><code class="language-js">a_b*c</code></pre>' +
+    "<details><summary>More</summary><pre>closed_1\nclosed_2</pre></details>" +
+    "<pre><table><tr><td>1</td><td>cell_a</td></tr><tr><td>2</td><td>cell_b</td></tr></table></pre>",
+  "/table":
+    `${prose(5)}<table><thead><tr><th>Plan</th><th>Price</th><th>Seats</th></tr></thead>` +
+    '<tbody><tr><td>Free</td><td>0</td><td>1</td></tr><tr><td rowspan="2">Pro</td><td>20</td><td>5 | 6</td></tr>' +
+    '<tr><td colspan="2">Custom</td></tr></tbody></table>' +
+    "<table><tr><td>LAYOUT_A<table><tr><td>in1</td><td>in2</td></tr></table></td></tr></table>",
+
+  "/late": '<p id="o">Loading...</p><script>fetch("/slowdata").then(r=>r.text()).then(t=>o.textContent=t)</script>',
+  "/timer": '<p id="o">Loading...</p><script>setTimeout(()=>o.textContent="TIMER_CONTENT",1200)</script>',
+  "/poll": '<p>POLL_PAGE</p><script>setInterval(()=>fetch("/ok"),200)</script>',
+  "/meta": '<meta http-equiv="refresh" content="2;url=/target"><p>Redirecting...</p>',
+  "/jsnow": '<script>location.href="/target"</script><p>wait</p>',
+  "/jsredir": '<p>wait</p><script>setTimeout(()=>location.href="/target",1450)</script>',
+
+  "/alert": "<p>before</p><script>alert(1)</script><p>after</p>",
+  "/latealert": "<p>LATE_ALERT_TEXT</p><script>setTimeout(()=>confirm(1),300)</script>",
+  "/loop": "<p>loop</p><script>setTimeout(()=>{for(;;){}},300)</script>",
+
+  "/set": '<script>document.cookie="sid=SECRET;path=/";localStorage.k="LS"</script><p>set</p>',
+  "/get": '<p id="o"></p><script>o.textContent="cookie="+document.cookie+" ls="+localStorage.getItem("k")</script>',
+  "/popup": '<p>popup</p><script>window.open("/child")</script>',
+  "/child": '<script>setInterval(()=>fetch("/childping"),200)</script>',
+
+  "/long": Array.from({ length: 5_000 }, (_, i) => `<p>Paragraph number ${i} text</p>`).join(""),
+  "/oneline": `<p>${"word ".repeat(30_000)}</p>`,
+};
+
+/** Test sayfalarını 127.0.0.1 üzerinde sunar. Gelen istekleri kaydeder. */
+export async function startSite() {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    const path = req.url.split("?")[0];
+    requests.push(path);
+    const send = (status, body, headers = {}) => {
+      res.writeHead(status, { "content-type": "text/html; charset=utf-8", ...headers });
+      res.end(body);
+    };
+    switch (path) {
+      case "/404":
+        return send(404, "<title>nf</title><p>Not found page</p>");
+      case "/404big":
+        return send(404, prose(3_000));
+      case "/500":
+        return send(500, "");
+      case "/204":
+        return send(204, "");
+      case "/redir":
+        return send(302, "", { location: "/login" });
+      case "/redirfile":
+        return send(302, "", { location: "file:///etc/hosts" });
+      case "/json":
+        return send(200, '{"a_b":[1,2],"c*":"<b>x</b>"}', { "content-type": "application/json" });
+      case "/xml":
+        return send(200, "<rss><t_a>x</t_a></rss>", { "content-type": "application/xml" });
+      case "/txt":
+        return send(200, "def a_b():\n    ```x```", { "content-type": "text/plain" });
+      case "/pdf":
+        return send(200, "%PDF-1.4", { "content-type": "application/pdf" });
+      case "/png":
+        return send(200, "x", { "content-type": "image/png" });
+      case "/slowdata":
+        return setTimeout(() => send(200, "LATE_CONTENT"), 2_500);
+      case "/slow":
+        return setTimeout(() => send(200, "<p>SLOW_OK</p>"), 1_000);
+      case "/hang":
+        res.writeHead(200, { "content-type": "text/html" });
+        res.write(`<p>HANG_TEXT</p>${prose(50)}`);
+        return undefined;
+      default:
+        return send(PAGES[path] === undefined ? 404 : 200, PAGES[path] ?? "no such page");
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    base: `http://127.0.0.1:${server.address().port}`,
+    requests,
+    close() {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
