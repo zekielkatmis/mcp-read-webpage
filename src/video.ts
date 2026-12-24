@@ -107,7 +107,7 @@ function youtubeDetails() {
   const details = data.videoDetails ?? {};
   const captions = data.captions?.playerCaptionsTracklistRenderer;
   const tracks: Array<{ languageCode?: string; kind?: string }> = captions?.captionTracks ?? [];
-  const audio = captions?.audioTracks?.[captions.defaultAudioTrackIndex ?? 0];
+  const languages = new Set(tracks.map((track) => track.languageCode ?? ""));
   return {
     title: String(details.title ?? ""),
     channel: String(details.author ?? ""),
@@ -121,7 +121,8 @@ function youtubeDetails() {
         : "",
     hasCaptions: tracks.length > 0,
     automatic: tracks.length > 0 && tracks.every((track) => track.kind === "asr"),
-    language: String(tracks[audio?.defaultCaptionTrackIndex ?? 0]?.languageCode ?? ""),
+    // With dubbed audio, YouTube does not say which language the transcript has.
+    language: languages.size === 1 ? [...languages][0] : "",
   };
 }
 

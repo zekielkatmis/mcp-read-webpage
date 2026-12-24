@@ -204,6 +204,10 @@ const WATCH_PAGES = {
     rows: chapter("Intro", newRow("0:05", "Hello")) + chapter("Silent test") + chapter("End", newRow("0:20", "Bye")),
   }),
   old: watchPage({ tracks: [{ languageCode: "en" }], rows: oldRow("0:05", "Old layout words") }),
+  dubbed: watchPage({
+    tracks: [{ languageCode: "en", kind: "asr" }, { languageCode: "tr", kind: "asr" }],
+    rows: newRow("0:05", "Merhaba"),
+  }),
   none: watchPage({}),
   silent: watchPage({ tracks: [{ languageCode: "en" }] }),
   gone: watchPage({ status: "ERROR", reason: "Video unavailable" }),

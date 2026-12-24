@@ -73,6 +73,10 @@ describe("YouTube watch page", { concurrency: true }, () => {
     assert.doesNotMatch(t, /captions are automatic/);
   });
 
+  test("does not guess the language of a video with several", async () => {
+    assert.match(await text("/watch?v=dubbed"), /## Transcript\n\n\[0:05\] Merhaba$/);
+  });
+
   test("says that there are no captions or that the transcript did not open", async () => {
     assert.match(await text("/watch?v=none"), /Warning: this video has no captions/);
     assert.match(await text("/watch?v=silent"), /Warning: this video has captions, but YouTube did not show the transcript/);
