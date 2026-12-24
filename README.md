@@ -3,9 +3,6 @@
 An MCP server with one tool: it opens a web page in headless Chrome and returns clean
 Markdown. It also reads PDF files and video transcripts. It is made for AI agents.
 
-Up to version 1.4.0 this project had the name `mcp-read-webpage`. See
-[Changes from mcp-read-webpage](#changes-from-mcp-read-webpage).
-
 - **It fits the context.** Long pages come in parts of 40,000 characters. The agent asks for
   the next part only if it needs it.
 - **It finds one fact.** With `find`, only the parts of a long page that have your words come
@@ -202,14 +199,6 @@ Set these as environment variables.
 
 At most 5 pages are open at the same time. Other reads wait in line. When the client
 disconnects, the server and Chrome close.
-
-## Changes from mcp-read-webpage
-
-- The npm package is `readany-mcp`. Replace `mcp-read-webpage` in the configuration of your
-  client.
-- The tool has the name `readany`, not `read_webpage`. Update permission rules that name the
-  tool.
-- The settings start with `READANY_`, not `READ_WEBPAGE_`.
 
 ## Development
 
