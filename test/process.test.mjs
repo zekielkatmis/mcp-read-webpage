@@ -33,6 +33,8 @@ describe("process handling", { concurrency: true }, () => {
   test("a page that hangs stops at the time limit and the next read works", async () => {
     const own = await startServer({ READ_WEBPAGE_DEADLINE_MS: "6000" });
     try {
+      // The limit starts after Chrome is open, so do not count a slow start.
+      await own.read(`${site.base}/ok`);
       const stuck = await own.read(`${site.base}/loop`);
       assert.equal(stuck.isError, true);
       assert.ok(stuck.seconds < 12, `${stuck.seconds} s`);
