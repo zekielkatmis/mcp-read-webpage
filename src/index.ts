@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { blockReason } from "./block.js";
 import { BrowserManager } from "./browser.js";
 import { findMatches, renderMatches, searchWords } from "./find.js";
 import { toMarkdown } from "./markdown.js";
@@ -35,6 +36,8 @@ interface Reading {
   status: number;
   finalUrl: string;
   warnings: string[];
+  /** Why the result is not the page, if the site blocked the read. */
+  blocked: string | null;
 }
 
 const cache = new Map<string, { at: number; reading: Reading }>();
@@ -77,12 +80,14 @@ function normalizeUrl(input: string): string {
 /** Opens the URL in the shared browser and converts the content to Markdown. */
 async function readWebpage(url: string): Promise<Reading> {
   const page = await manager.withPage((tab) => readPage(tab, url));
+  const content = page.text || [toMarkdown(page.html), page.captions].filter(Boolean).join("\n\n");
   return {
     title: page.title,
-    content: page.text || [toMarkdown(page.html), page.captions].filter(Boolean).join("\n\n"),
+    content,
     status: page.status,
     finalUrl: page.finalUrl,
     warnings: page.warnings,
+    blocked: blockReason({ ...page, text: content.slice(0, 3_000) }),
   };
 }
 
@@ -108,6 +113,7 @@ server.registerTool(
       "Open a URL in a headless, stealth-mode Chrome and return the page as Markdown. " +
       "JavaScript runs, and localhost addresses work too. " +
       "The result has the title, final URL, HTTP status and main content. " +
+      "If the site shows a human check (CAPTCHA) in place of the page, the result is an error that says Blocked. " +
       "A PDF address returns the text of the PDF, page by page. " +
       "Videos: captions are returned as text with time marks if the video has them. A YouTube address returns the description and the transcript. " +
       "To find videos on a topic, read https://www.youtube.com/results?search_query=your+words. " +
@@ -144,7 +150,9 @@ server.registerTool(
       const target = normalizeUrl(url);
       const words = find === undefined ? null : searchWords(find);
       if (words?.length === 0) throw new Error("find has no words. Give one or more words, or leave find out.");
-      const cached = start_index > 0 || words ? fromCache(target) : null;
+      let cached = start_index > 0 || words ? fromCache(target) : null;
+      // A search does not use a read that failed. The page may load this time.
+      if (cached && start_index === 0 && (cached.status >= 400 || cached.blocked)) cached = null;
       const reading = cached ?? (await readWebpage(target));
       if (!cached) remember(target, reading);
 
@@ -158,7 +166,7 @@ server.registerTool(
         warnings.push("the page was opened again; part limits may have moved since the last read.");
       }
 
-      const isError = status >= 400;
+      const isError = status >= 400 || reading.blocked !== null;
       if (isError && words) warnings.push("this is an error page, so find was not used.");
       const length = max_length ?? (words ? DEFAULT_FIND_LENGTH : DEFAULT_MAX_LENGTH);
       const end = sliceEnd(content, start_index, isError ? Math.min(length, ERROR_MAX_LENGTH) : length);
@@ -168,6 +176,7 @@ server.registerTool(
         `URL: ${finalUrl}`,
         ...(finalUrl !== target ? [`Requested URL: ${target}`] : []),
         `HTTP status: ${status}`,
+        ...(reading.blocked ? [`Blocked: ${reading.blocked} The text below is not the content of the page.`] : []),
         ...warnings.map((warning) => `Warning: ${warning}`),
       ].join("\n");
       if (words && !isError) {

@@ -12,7 +12,7 @@ Markdown. It also reads PDF files and video transcripts. It is made for AI agent
 - **It reads videos.** Captions come as text with time marks. A YouTube address returns the
   description and the transcript.
 - **It reports what happened.** The result has the HTTP status and the final address. A 404
-  page is an error, not content.
+  page is an error, not content. So is a page that asks you to prove that you are human.
 - **It runs on your machine.** It needs no API key and no account.
 
 ## Install
@@ -134,6 +134,22 @@ Automatic captions often misspell product names. The result warns about them.
 
 To research a topic, let the agent read
 `https://www.youtube.com/results?search_query=your+words` first and then open the videos.
+
+### Blocked pages
+
+Some sites show a human check (CAPTCHA) in place of the page, often with HTTP status 200. The
+result is then an error with a line like this:
+
+```text
+Blocked: the site showed a human check in place of the page (Cloudflare). The text below is not the content of the page.
+```
+
+- The tool finds the checks of Cloudflare, PerimeterX, DataDome, Imperva and Akamai, the words
+  of checks that sites write themselves, pages that are only a CAPTCHA, and HTTP 429.
+- A check page is short. A long page with the same scripts, or a form with a CAPTCHA, is
+  content.
+- The tool does not solve CAPTCHAs and does not use proxies. The agent must use another
+  source.
 
 ### PDF files
 

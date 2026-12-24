@@ -336,6 +336,31 @@ export async function startSite() {
         return undefined;
       case "/zip":
         return send(200, "PK", { "content-type": "application/zip" });
+      case "/check-words":
+        return send(200, "<title>Prove your humanity</title><h1>Prove your humanity</h1><p>Complete the challenge below.</p>");
+      case "/check-cloudflare":
+        return send(403, "<title>Just a moment...</title><script>window._cf_chl_opt = {};</script><p>One moment.</p>");
+      case "/check-captcha":
+        return send(
+          200,
+          '<title>One more step</title><p>Please wait.</p><div class="g-recaptcha"></div><textarea name="g-recaptcha-response"></textarea>'
+        );
+      case "/too-many":
+        return send(429, "<p>Slow down.</p>");
+      // The pages below have the same signs as a human check, but they are content.
+      case "/content-cloudflare":
+        return send(200, `<title>Story</title><script>window._cf_chl_opt = {};</script>${prose(60)}`);
+      case "/sign-up":
+        return send(
+          200,
+          '<title>Sign up</title><form><input name="email"><div class="g-recaptcha"></div><textarea name="g-recaptcha-response"></textarea></form>'
+        );
+      case "/robot-article":
+        return send(200, `<title>Are you a robot?</title><h1>Are you a robot?</h1>${prose(60)}`);
+      case "/check-once":
+        return requests.filter((seen) => seen === path).length === 1
+          ? send(200, "<title>Robot or human?</title><p>Press and hold the button.</p>")
+          : send(200, `<title>Shop</title><h1>Robot vacuum</h1>${prose(60)}`);
       case "/png":
         return send(200, "x", { "content-type": "image/png" });
       case "/slowdata":

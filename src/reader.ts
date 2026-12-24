@@ -1,4 +1,5 @@
 import type { HTTPResponse, Page } from "puppeteer";
+import { NO_PROTECTION, type Protection } from "./block.js";
 import { fence } from "./markdown.js";
 import { downloadPdf, isPdf, readPdf } from "./pdf.js";
 import { readVideos, videoPageUrl } from "./video.js";
@@ -26,6 +27,9 @@ export interface PageResult {
   status: number;
   finalUrl: string;
   warnings: string[];
+  /** Characters of visible text in the page. -1 if the result is not a web page. */
+  textLength: number;
+  protection: Protection;
 }
 
 interface Extracted {
@@ -205,6 +209,27 @@ function extractFromDom(): Extracted {
   };
 }
 
+/** Runs inside the page. Looks for signs of bot protection. Cannot use variables from outside. */
+function protectionInDom(): Protection {
+  const has = (selector: string) => document.querySelector(selector) !== null;
+  const vendors: string[] = [];
+  if ("_cf_chl_opt" in window) vendors.push("Cloudflare");
+  if (has("#px-captcha")) vendors.push("PerimeterX");
+  if (has('[src*="captcha-delivery.com"]')) vendors.push("DataDome");
+  if (has('iframe[src*="_Incapsula_Resource"]')) vendors.push("Imperva");
+
+  const captcha = has(
+    '.g-recaptcha, iframe[src*="recaptcha"], .h-captcha, iframe[src*="hcaptcha.com"], .cf-turnstile, ' +
+      'iframe[src*="challenges.cloudflare.com"], iframe[src*="arkoselabs"], form[action*="captcha" i]'
+  );
+  const noField = new Set(["hidden", "submit", "button", "image", "reset", "checkbox", "radio"]);
+  const fields = [...document.querySelectorAll("input, select, textarea")].filter((field) => {
+    if (noField.has((field.getAttribute("type") ?? "").toLowerCase())) return false;
+    return !/captcha|turnstile/i.test(`${field.id} ${field.getAttribute("name")} ${field.getAttribute("class")}`);
+  }).length;
+  return { vendors, captcha, fields };
+}
+
 /** Runs inside the page. Returns the delay of a meta refresh that goes to another address. */
 function findMetaRefresh(): number | null {
   const meta = document.querySelector<HTMLMetaElement>('meta[http-equiv="refresh" i]');
@@ -292,6 +317,8 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
       status: response.status(),
       finalUrl: response.url(),
       warnings: [...warnings, ...pdf.warnings],
+      textLength: -1,
+      protection: NO_PROTECTION,
     };
   }
   if (aborted && main.response) {
@@ -314,6 +341,8 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
       status: main.response.status(),
       finalUrl: page.url(),
       warnings,
+      textLength: -1,
+      protection: NO_PROTECTION,
     };
   }
 
@@ -338,6 +367,8 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
       status,
       finalUrl: page.url(),
       warnings: [...warnings, ...videos.warnings],
+      textLength: -1,
+      protection: NO_PROTECTION,
     };
   }
   warnings.push(...videos.warnings);
@@ -362,5 +393,7 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
     status,
     finalUrl: page.url(),
     warnings,
+    textLength: found.length + found.omitted,
+    protection: await page.evaluate(protectionInDom).catch(() => NO_PROTECTION),
   };
 }
