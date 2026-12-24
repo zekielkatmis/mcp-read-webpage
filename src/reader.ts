@@ -1,14 +1,21 @@
-import type { HTTPResponse, Page } from "puppeteer";
+import type { HTTPRequest, HTTPResponse, Page } from "puppeteer";
 import { NO_PROTECTION, type Protection } from "./block.js";
 import { fence } from "./markdown.js";
 import { downloadPdf, isPdf, readPdf } from "./pdf.js";
-import { readVideos, videoPageUrl } from "./video.js";
+import { readVideos, videoPageUrl, type VideoResult } from "./video.js";
 
 const NAV_TIMEOUT_MS = 30_000;
 
 // Shortest wait for content that JavaScript adds. The wait is longer while the network is busy.
 const SETTLE_MS = 1_500;
 const NETWORK_IDLE_CAP_MS = 5_000;
+
+// Longest wait for a document that the page goes to, or that still loads.
+const ARRIVAL_WAIT_MS = 10_000;
+// A document whose DOM became ready less than this long ago did not have its time to settle.
+const FRESH_MS = 1_000;
+// The read starts again at most this many times if the tab shows another document afterwards.
+const MAX_REREADS = 2;
 
 // A meta refresh with a longer delay than this is not followed.
 const MAX_REFRESH_DELAY_S = 5;
@@ -32,7 +39,15 @@ export interface PageResult {
   protection: Protection;
 }
 
+interface DocumentState {
+  /** Start time of the document. No other document in the tab has the same. */
+  id: number;
+  phase: "loading" | "fresh" | "settled";
+}
+
 interface Extracted {
+  /** The document that the content comes from. See DocumentState. */
+  documentId: number;
   title: string;
   html: string;
   root: string;
@@ -42,6 +57,24 @@ interface Extracted {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Returns null if the promise fails or does not finish in the given time. */
+const within = <T>(promise: Promise<T>, ms: number): Promise<T | null> =>
+  Promise.race([promise.catch(() => null), sleep(ms).then(() => null)]);
+
+/** Runs inside the page. Says which document the tab shows and if it had its time to settle. */
+function documentState(freshMs: number): DocumentState {
+  const [timing] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  const ready = timing?.domContentLoadedEventEnd ?? 0;
+  const phase =
+    document.readyState === "loading"
+      ? "loading"
+      : // Without the time of the event, take the document as settled.
+        ready > 0 && performance.now() - ready < freshMs
+        ? "fresh"
+        : "settled";
+  return { id: performance.timeOrigin, phase };
+}
 
 /**
  * Runs inside the page. Copies the visible content to a separate document and picks the main part.
@@ -183,8 +216,9 @@ function extractFromDom(): Extracted {
       usedHidden = true;
     }
   }
+  const documentId = performance.timeOrigin;
   if (!body) {
-    return { title, html: "", root: "body", length: 0, omitted: 0, usedHidden: false };
+    return { documentId, title, html: "", root: "body", length: 0, omitted: 0, usedHidden: false };
   }
 
   const mains = body.querySelectorAll("main, [role=main]");
@@ -200,6 +234,7 @@ function extractFromDom(): Extracted {
   const root = isMainContent ? candidate : body;
 
   return {
+    documentId,
     title,
     html: root.innerHTML,
     root: root === body ? "body" : root.tagName.toLowerCase(),
@@ -287,6 +322,49 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
   });
   const contentType = () => main.response?.headers()["content-type"] ?? "";
 
+  // A navigation of the main frame that has started and has not replaced the document yet.
+  let leaving: HTTPRequest | null = null;
+  const ended = (request: HTTPRequest) => {
+    if (request === leaving) leaving = null;
+  };
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) leaving = request;
+  });
+  page.on("requestfailed", ended);
+  page.on("requestfinished", ended);
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) leaving = null;
+  });
+
+  /**
+   * JavaScript can send the page to another address at any time. Chrome keeps the old document
+   * until the new address answers, and runs no script of ours in that time.
+   * Waits for the new document and gives it its time to settle. If the address does not answer,
+   * stops the navigation, so that the old document can be read.
+   */
+  const arrive = async (): Promise<void> => {
+    const giveUpAt = Date.now() + ARRIVAL_WAIT_MS;
+    let state: DocumentState | null = null;
+    while (Date.now() < giveUpAt) {
+      state = leaving ? null : await within(page.evaluate(documentState, FRESH_MS), giveUpAt - Date.now());
+      if (state && state.phase !== "loading") break;
+      await sleep(50);
+    }
+    if (state?.phase === "fresh") await settle(page);
+    if (state) return;
+
+    const target = leaving?.url();
+    leaving = null;
+    const client = await page.createCDPSession();
+    await client.send("Page.stopLoading").catch(() => {});
+    await client.detach().catch(() => {});
+    if (target) {
+      warnings.push(
+        `the page went on to ${target.slice(0, 200)}, which did not answer; this is the page before it.`
+      );
+    }
+  };
+
   let timedOut = false;
   let aborted = false;
   try {
@@ -346,18 +424,32 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
     };
   }
 
-  if (!timedOut) {
-    await settle(page);
-    await followMetaRefresh(page);
+  if (!timedOut) await settle(page);
+
+  let found: Extracted;
+  let videos: VideoResult;
+  let protection: Protection;
+  for (let reread = 0; ; reread += 1) {
+    // A page that did not finish loading has no settled document to wait for.
+    if (!timedOut || reread > 0) await arrive();
+    if (!timedOut && reread === 0) await followMetaRefresh(page);
+
+    found = await extract(page);
+    videos = await readVideos(page).catch(() => ({
+      markdown: "",
+      replacesPage: false,
+      warnings: ["the videos on this page could not be checked for captions."],
+    }));
+    protection = videos.replacesPage
+      ? NO_PROTECTION
+      : await page.evaluate(protectionInDom).catch(() => NO_PROTECTION);
+
+    // If the page left during the read, the parts above come from two documents. Read the new one.
+    const now = leaving ? null : await within(page.evaluate(documentState, FRESH_MS), ARRIVAL_WAIT_MS);
+    if (now?.id === found.documentId || reread >= MAX_REREADS) break;
   }
 
-  const found = await extract(page);
   const status = main.response?.status() ?? 0;
-  const videos = await readVideos(page).catch(() => ({
-    markdown: "",
-    replacesPage: false,
-    warnings: ["the videos on this page could not be checked for captions."],
-  }));
   if (videos.replacesPage) {
     return {
       title: found.title,
@@ -394,6 +486,6 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
     finalUrl: page.url(),
     warnings,
     textLength: found.length + found.omitted,
-    protection: await page.evaluate(protectionInDom).catch(() => NO_PROTECTION),
+    protection,
   };
 }

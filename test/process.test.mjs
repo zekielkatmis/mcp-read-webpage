@@ -57,7 +57,7 @@ describe("process handling", { concurrency: true }, () => {
       writeFileSync(wrapper, `#!/bin/sh\nexec "${real}" "$@"\n`);
       chmodSync(wrapper, 0o755);
       assert.equal((await own.read(`${site.base}/ok`)).isError, false);
-      const chrome = descendants(own.child.pid);
+      const chrome = await descendants(own.child.pid);
       assert.ok(chrome.length > 0);
       assert.deepEqual(await waitUntilDead(chrome, 8_000), []);
       assert.equal(isAlive(own.child.pid), true);
@@ -114,7 +114,7 @@ describe("process handling", { concurrency: true }, () => {
       const own = await startServer();
       try {
         await own.read(`${site.base}/ok`);
-        const pids = [own.child.pid, ...descendants(own.child.pid)];
+        const pids = [own.child.pid, ...(await descendants(own.child.pid))];
         assert.ok(pids.length > 1);
         end(own.child);
         const left = await waitUntilDead(pids, 8_000);

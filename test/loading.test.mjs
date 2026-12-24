@@ -45,3 +45,32 @@ describe("waiting and redirects", () => {
     assert.ok(late.seconds < 8, `${late.seconds} s`);
   });
 });
+
+// Chrome keeps the old document until the new address answers.
+describe("a redirect that starts late", { concurrency: true }, () => {
+  test("the read waits for an address that answers late", async () => {
+    const { text } = await read("/jsslow");
+    assert.match(text, /TARGET\\_CONTENT/);
+    assert.match(text, new RegExp(`URL: ${site.base}/slowtarget`));
+  });
+  test("the read waits for a document that arrives in pieces", async () => {
+    const { text } = await read("/jsstream");
+    assert.match(text, /TARGET\\_CONTENT/);
+    assert.match(text, new RegExp(`URL: ${site.base}/streamtarget`));
+  });
+  test("a page that leaves during the read is read again", async () => {
+    const { text } = await read("/jsleave");
+    assert.match(text, /^# Target\n/);
+    assert.match(text, /TARGET\\_CONTENT/);
+    assert.match(text, new RegExp(`URL: ${site.base}/target`));
+    assert.doesNotMatch(text, /Warning: the videos/);
+  });
+  test("the page is returned if the new address does not answer", async () => {
+    const r = await read("/jsdead");
+    assert.equal(r.isError, false);
+    assert.match(r.text, /DEAD\\_END\\_PAGE/);
+    assert.match(r.text, new RegExp(`URL: ${site.base}/jsdead`));
+    assert.match(r.text, /Warning: the page went on to \S+\/never, which did not answer/);
+    assert.ok(r.seconds < 25, `${r.seconds} s`);
+  });
+});

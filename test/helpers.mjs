@@ -1,6 +1,7 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 // To test another build, set READANY_TEST_SERVER to its path.
 const SERVER =
@@ -63,14 +64,18 @@ export async function startServer(env = {}) {
   };
 }
 
-/** Returns the ids of all processes below the given process. */
-export function descendants(rootPid) {
+/**
+ * Returns the ids of all processes below the given process.
+ * Does not block: tests that run at the same time measure durations in this process, and the
+ * list of processes takes seconds on Windows.
+ */
+export async function descendants(rootPid) {
   const [command, args] =
     process.platform === "win32"
       ? ["powershell", ["-NoProfile", "-Command", 'Get-CimInstance Win32_Process | % { "$($_.ProcessId) $($_.ParentProcessId)" }']]
       : ["ps", ["-axo", "pid=,ppid="]];
-  const rows = execFileSync(command, args)
-    .toString()
+  const { stdout } = await promisify(execFile)(command, args);
+  const rows = stdout
     .trim()
     .split("\n")
     .map((line) => line.trim().split(/\s+/).map(Number));
@@ -179,7 +184,14 @@ const PAGES = {
   "/poll": '<p>POLL_PAGE</p><script>setInterval(()=>fetch("/ok"),200)</script>',
   "/meta": '<meta http-equiv="refresh" content="2;url=/target"><p>Redirecting...</p>',
   "/jsnow": '<script>location.href="/target"</script><p>wait</p>',
-  "/jsredir": '<p>wait</p><script>setTimeout(()=>location.href="/target",1450)</script>',
+  "/jsredir": '<p>wait</p><script>setTimeout(()=>location.href="/target",1000)</script>',
+  // These pages leave before the read takes the text, for an address that is slow.
+  "/jsslow": '<p>wait</p><script>setTimeout(()=>location.href="/slowtarget",800)</script>',
+  "/jsstream": '<p>wait</p><script>setTimeout(()=>location.href="/streamtarget",800)</script>',
+  "/jsdead": '<p>DEAD_END_PAGE</p><script>setTimeout(()=>location.href="/never",800)</script>',
+  // This page leaves at the moment when the read takes the text: the read asks for the title.
+  "/jsleave":
+    '<p>wait</p><script>Object.defineProperty(document,"title",{get(){setTimeout(()=>location.href="/target",0);return "Leaving"}})</script>',
 
   "/alert": "<p>before</p><script>alert(1)</script><p>after</p>",
   "/latealert": "<p>LATE_ALERT_TEXT</p><script>setTimeout(()=>confirm(1),300)</script>",
@@ -367,6 +379,14 @@ export async function startSite() {
         return setTimeout(() => send(200, "LATE_CONTENT"), 2_500);
       case "/slow":
         return setTimeout(() => send(200, "<p>SLOW_OK</p>"), 1_000);
+      case "/slowtarget":
+        return setTimeout(() => send(200, PAGES["/target"]), 1_500);
+      case "/streamtarget":
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.write("<title>Target</title>");
+        return setTimeout(() => res.end(`<p>TARGET_CONTENT</p>${prose(5)}`), 1_500);
+      case "/never":
+        return undefined;
       case "/hang":
         res.writeHead(200, { "content-type": "text/html" });
         res.write(`<p>HANG_TEXT</p>${prose(50)}`);
