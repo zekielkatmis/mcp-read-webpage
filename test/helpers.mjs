@@ -115,8 +115,11 @@ const watchPage = ({ status = "OK", reason, tracks = [], rows = "" }) =>
     videoDetails: status === "OK" ? { title: "Robot review", author: "Test Channel", lengthSeconds: "3723", viewCount: "42", shortDescription: "DESCRIPTION_TEXT" } : undefined,
     captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } },
   })}</script>
+  <aside><timeline-chapter-view-model>OTHER_PANEL</timeline-chapter-view-model></aside>
   <ytd-video-description-transcript-section-renderer><button>x</button></ytd-video-description-transcript-section-renderer><div id="rows"></div>
   <script>document.querySelector("button").onclick=()=>setTimeout(()=>{rows.innerHTML=${JSON.stringify(rows)}},700)</script>`;
+const chapter = (title, lines = "") =>
+  `<section><timeline-chapter-view-model><h3>${title}</h3></timeline-chapter-view-model><div>${lines}</div></section>`;
 const newRow = (time, text) =>
   `<transcript-segment-view-model><div>${time}</div><div>5 seconds</div><span role="text">${text}</span></transcript-segment-view-model>`;
 const oldRow = (time, text) =>
@@ -195,6 +198,10 @@ const WATCH_PAGES = {
   new: watchPage({
     tracks: [{ languageCode: "en", kind: "asr" }],
     rows: newRow("0:05", "First words") + newRow("0:20", "same paragraph") + newRow("1:02:03", "Last words"),
+  }),
+  chapters: watchPage({
+    tracks: [{ languageCode: "en" }],
+    rows: chapter("Intro", newRow("0:05", "Hello")) + chapter("Silent test") + chapter("End", newRow("0:20", "Bye")),
   }),
   old: watchPage({ tracks: [{ languageCode: "en" }], rows: oldRow("0:05", "Old layout words") }),
   none: watchPage({}),

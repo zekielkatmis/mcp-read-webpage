@@ -61,6 +61,12 @@ describe("YouTube watch page", { concurrency: true }, () => {
     assert.doesNotMatch(t, /RECOMMENDED/);
   });
 
+  test("keeps the chapters, also those without speech", async () => {
+    const t = await text("/watch?v=chapters");
+    assert.match(t, /### Intro\n\n\[0:05\] Hello\n\n### Silent test\n\n### End\n\n\[0:20\] Bye$/);
+    assert.doesNotMatch(t, /OTHER_PANEL/);
+  });
+
   test("reads the older transcript layout", async () => {
     const t = await text("/watch?v=old");
     assert.match(t, /\[0:05\] Old layout words$/);

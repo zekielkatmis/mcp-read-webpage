@@ -12,11 +12,13 @@ const POLL_MS = 300;
 interface Cue {
   start: number;
   text: string;
+  /** True for the title of a chapter, which has no time of its own. */
+  chapter?: boolean;
 }
 
 interface TranscriptState {
   opened: boolean;
-  rows: Array<{ time: string; text: string }>;
+  rows: Array<{ time: string; text: string; chapter: boolean }>;
 }
 
 export interface VideoResult {
@@ -57,16 +59,23 @@ function seconds(text: string): number {
 
 /** Joins short captions into paragraphs that start with a time mark. */
 function paragraphs(cues: Cue[]): string {
-  const out: Array<{ start: number; texts: string[] }> = [];
+  const out: string[] = [];
+  let startedAt: number | null = null;
   let last = "";
   for (const cue of cues) {
     if (!cue.text || cue.text === last) continue;
     last = cue.text;
-    const current = out[out.length - 1];
-    if (current && cue.start - current.start < PARAGRAPH_S) current.texts.push(cue.text);
-    else out.push({ start: cue.start, texts: [cue.text] });
+    if (cue.chapter) {
+      out.push(`### ${cue.text}`);
+      startedAt = null;
+    } else if (startedAt !== null && cue.start - startedAt < PARAGRAPH_S) {
+      out[out.length - 1] += ` ${cue.text}`;
+    } else {
+      out.push(`[${clock(cue.start)}] ${cue.text}`);
+      startedAt = cue.start;
+    }
   }
-  return out.map(({ start, texts }) => `[${clock(start)}] ${texts.join(" ")}`).join("\n\n");
+  return out.join("\n\n");
 }
 
 /** Reads WebVTT and SRT files. */
@@ -123,13 +132,21 @@ function youtubeTranscript(open: boolean): TranscriptState {
     : null;
   button?.click();
   const squash = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
-  // YouTube uses two layouts for the rows.
-  const rows = Array.from(
-    document.querySelectorAll("transcript-segment-view-model, ytd-transcript-segment-renderer"),
-    (row) => ({
-      time: /\d+(?::\d{2})+/.exec(squash(row.textContent))?.[0] ?? "",
-      text: squash((row.querySelector("span[role=text], .segment-text") ?? row.lastElementChild)?.textContent),
-    })
+  // YouTube uses two layouts for the transcript.
+  const LINE = "transcript-segment-view-model, ytd-transcript-segment-renderer";
+  const CHAPTER = "timeline-chapter-view-model, ytd-transcript-section-header-renderer";
+  const lines = document.querySelectorAll(LINE);
+  // Other panels list the chapters too, so look only around the lines.
+  let list: Element | null = lines[0] ?? null;
+  while (list && list.querySelectorAll(LINE).length < lines.length) list = list.parentElement;
+  const rows = Array.from(list?.querySelectorAll(`${LINE}, ${CHAPTER}`) ?? [], (row) =>
+    row.matches(CHAPTER)
+      ? { time: "", text: squash(row.textContent), chapter: true }
+      : {
+          time: /\d+(?::\d{2})+/.exec(squash(row.textContent))?.[0] ?? "",
+          text: squash((row.querySelector("span[role=text], .segment-text") ?? row.lastElementChild)?.textContent),
+          chapter: false,
+        }
   );
   return { opened: button !== null, rows };
 }
@@ -150,7 +167,7 @@ async function readYoutube(page: Page): Promise<VideoResult | null> {
       opened ||= state.opened;
       // Rows can still arrive, so wait until the number stays the same.
       if (state.rows.length > 0 && state.rows.length === cues.length) break;
-      cues = state.rows.map((row) => ({ start: seconds(row.time || "0"), text: row.text }));
+      cues = state.rows.map((row) => ({ start: seconds(row.time || "0"), text: row.text, chapter: row.chapter }));
       await sleep(POLL_MS);
     }
   }

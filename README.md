@@ -97,8 +97,8 @@ The next call reads from memory for 5 minutes and does not open the page again.
 
 ### Videos
 
-- **YouTube:** the result has the channel, date, length, description and transcript. Watch,
-  Shorts, `youtu.be` and embed addresses work. Comments and recommended videos are left out.
+- **YouTube:** the result has the channel, date, length, description and transcript with its
+  chapters. Watch, Shorts, `youtu.be` and embed addresses work. Comments and recommended videos are left out.
 - **Other sites:** captions are read if the page has a `<video>` with a caption file.
 - **Embedded players:** a YouTube or Vimeo player in a page becomes a link that the agent can
   open.
