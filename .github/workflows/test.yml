@@ -1,0 +1,41 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: First read on a clean system
+        continue-on-error: true
+        run: |
+          cat > first-read.mjs <<'EOF'
+          import { startServer } from "./test/helpers.mjs";
+          const server = await startServer();
+          const result = await server.read("https://example.com/");
+          console.log(result.seconds, "s, error:", result.isError, "\n" + result.text);
+          await server.stop();
+          process.exit(result.isError ? 1 : 0);
+          EOF
+          node first-read.mjs
+      - name: Allow the Chrome sandbox
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: node --test test/*.test.mjs

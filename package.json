@@ -4,6 +4,12 @@
   "description": "MCP server that reads a web page in headless Chrome and returns clean Markdown in parts that fit an agent's context",
   "license": "MIT",
   "author": "zekielkatmis",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zekielkatmis/mcp-read-webpage.git"
+  },
+  "homepage": "https://github.com/zekielkatmis/mcp-read-webpage#readme",
+  "bugs": "https://github.com/zekielkatmis/mcp-read-webpage/issues",
   "keywords": [
     "mcp",
     "mcp-server",
