@@ -6,6 +6,8 @@ Markdown. It is made for AI agents.
 - **It fits the context.** Long pages come in parts of 40,000 characters. The agent asks for
   the next part only if it needs it.
 - **It runs JavaScript.** Content that loads late, redirects and web components work.
+- **It reads videos.** Captions come as text with time marks. A YouTube address returns the
+  description and the transcript.
 - **It reports what happened.** The result has the HTTP status and the final address. A 404
   page is an error, not content.
 - **It runs on your machine.** It needs no API key and no account.
@@ -92,6 +94,21 @@ The next call reads from memory for 5 minutes and does not open the page again.
 - If the page has one main part that holds most of the text, only that part is returned. The
   result says how much was left out.
 - JSON, XML and plain text responses are returned unchanged.
+
+### Videos
+
+- **YouTube:** the result has the channel, date, length, description and transcript. Watch,
+  Shorts, `youtu.be` and embed addresses work. Comments and recommended videos are left out.
+- **Other sites:** captions are read if the page has a `<video>` with a caption file.
+- **Embedded players:** a YouTube or Vimeo player in a page becomes a link that the agent can
+  open.
+- **No captions:** the result says so. The tool does not listen to the sound or look at the
+  picture.
+
+Automatic captions often misspell product names. The result warns about them.
+
+To research a topic, let the agent read
+`https://www.youtube.com/results?search_query=your+words` first and then open the videos.
 
 ### Limits
 

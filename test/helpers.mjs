@@ -105,7 +105,32 @@ export async function waitUntilDead(pids, ms) {
 
 const prose = (count) => `<p>${"lorem ipsum dolor sit amet ".repeat(count)}</p>`;
 
+const track = (src, extra = "") => `<track kind="subtitles" srclang="en" src="${src}"${extra}>`;
+
+/** Imitates a YouTube watch page. The transcript opens with a button and arrives late. */
+const watchPage = ({ status = "OK", reason, tracks = [], rows = "" }) =>
+  `<title>Robot review</title><h1>Robot review</h1><p>RECOMMENDED_NOISE</p>
+  <script>window.ytInitialPlayerResponse=${JSON.stringify({
+    playabilityStatus: { status, reason },
+    videoDetails: status === "OK" ? { title: "Robot review", author: "Test Channel", lengthSeconds: "3723", viewCount: "42", shortDescription: "DESCRIPTION_TEXT" } : undefined,
+    captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } },
+  })}</script>
+  <ytd-video-description-transcript-section-renderer><button>x</button></ytd-video-description-transcript-section-renderer><div id="rows"></div>
+  <script>document.querySelector("button").onclick=()=>setTimeout(()=>{rows.innerHTML=${JSON.stringify(rows)}},700)</script>`;
+const newRow = (time, text) =>
+  `<transcript-segment-view-model><div>${time}</div><div>5 seconds</div><span role="text">${text}</span></transcript-segment-view-model>`;
+const oldRow = (time, text) =>
+  `<ytd-transcript-segment-renderer><div><div class="segment-timestamp">${time}</div><yt-formatted-string class="segment-text">${text}</yt-formatted-string></div></ytd-transcript-segment-renderer>`;
+
 const PAGES = {
+  "/video": `<p>PAGE_TEXT</p><video controls aria-label="Demo">${track("/de.vtt").replace('"en"', '"de"')}${track("/en.vtt")}</video>`,
+  "/video-none": "<p>PAGE_TEXT</p><video controls></video><video controls></video>",
+  "/video-loop": "<p>PAGE_TEXT</p><video autoplay muted loop></video>",
+  "/video-broken": `<p>PAGE_TEXT</p><video controls>${track("/missing.vtt")}</video>`,
+  "/video-embed":
+    '<p>PAGE_TEXT</p><iframe title="Robot test" data-src="https://www.youtube.com/embed/abcdefghijk?rel=0"></iframe><iframe data-src="https://ads.test/x"></iframe>',
+  "/counts":
+    '<p>POST_TEXT</p><button aria-label="18646 Likes. Like">18K</button><a href="/p2" aria-label="Page 2">2</a><button aria-label="Close dialog 1">Close</button>',
   "/ok": "<title>OK</title><p>OK_CONTENT</p>",
   "/target": `<title>Target</title><p>TARGET_CONTENT</p>${prose(5)}`,
   "/login": "<title>Login</title><p>Please sign in</p>",
@@ -166,6 +191,32 @@ const PAGES = {
   "/oneline": `<p>${"word ".repeat(30_000)}</p>`,
 };
 
+const WATCH_PAGES = {
+  new: watchPage({
+    tracks: [{ languageCode: "en", kind: "asr" }],
+    rows: newRow("0:05", "First words") + newRow("0:20", "same paragraph") + newRow("1:02:03", "Last words"),
+  }),
+  old: watchPage({ tracks: [{ languageCode: "en" }], rows: oldRow("0:05", "Old layout words") }),
+  none: watchPage({}),
+  silent: watchPage({ tracks: [{ languageCode: "en" }] }),
+  gone: watchPage({ status: "ERROR", reason: "Video unavailable" }),
+};
+
+const CAPTIONS = `WEBVTT
+
+NOTE not spoken
+
+1
+00:00:01.000 --> 00:00:03.000 align:start
+<v Anna>First &amp; second
+
+00:03.500 --> 00:05.000
+First &amp; second
+
+00:40.000 --> 00:42.000
+After a pause
+`;
+
 /** Serves the test pages on 127.0.0.1 and records the requests. */
 export async function startSite() {
   const requests = [];
@@ -189,6 +240,10 @@ export async function startSite() {
         return send(302, "", { location: "/login" });
       case "/redirfile":
         return send(302, "", { location: "file:///etc/hosts" });
+      case "/watch":
+        return send(200, WATCH_PAGES[new URL(req.url, "http://x").searchParams.get("v")]);
+      case "/en.vtt":
+        return send(200, CAPTIONS, { "content-type": "text/vtt" });
       case "/json":
         return send(200, '{"a_b":[1,2],"c*":"<b>x</b>"}', { "content-type": "application/json" });
       case "/xml":

@@ -1,5 +1,6 @@
 import type { HTTPResponse, Page } from "puppeteer";
 import { fence } from "./markdown.js";
+import { readVideos, videoPageUrl } from "./video.js";
 
 const NAV_TIMEOUT_MS = 30_000;
 
@@ -17,8 +18,10 @@ export interface PageResult {
   title: string;
   /** HTML of the page. Empty for text responses (JSON, XML, plain text). */
   html: string;
-  /** Unchanged text response, inside a code block. */
+  /** Unchanged text response, inside a code block, or the text of a video page. */
   text: string;
+  /** Captions of the videos on the page, as Markdown. */
+  captions: string;
   status: number;
   finalUrl: string;
   warnings: string[];
@@ -85,6 +88,18 @@ function extractFromDom(): Extracted {
 
     const el = node as HTMLElement;
     const tag = el.tagName.toUpperCase();
+    if (tag === "IFRAME") {
+      // The player itself is not read, but its address leads to the video.
+      const source = el.getAttribute("src") || el.getAttribute("data-src") || "";
+      const player = /^(?:https?:)?\/\/((?:www\.)?youtube(?:-nocookie)?\.com\/embed\/[\w-]{11}|player\.vimeo\.com\/video\/\d+)/.exec(source);
+      if (!player) return null;
+      const link = inert.createElement("a");
+      link.setAttribute("href", `https://${player[1]}`);
+      link.textContent = `Embedded video: ${squash(el.getAttribute("title")) || "untitled"}`;
+      const line = inert.createElement("p");
+      line.appendChild(link);
+      return line;
+    }
     if (SKIP.has(tag)) return null;
     if (!keepHidden && getComputedStyle(el).display === "none") return null;
 
@@ -120,6 +135,18 @@ function extractFromDom(): Extracted {
       } else {
         copy.setAttribute("href", (el as HTMLAnchorElement).href);
       }
+    }
+
+    // A bare count such as "18K" means nothing without its label, such as "18646 Likes".
+    const label = squash(el.getAttribute("aria-label"));
+    if (
+      /\d/.test(label) &&
+      /\p{L}{3}/u.test(label) &&
+      label.length <= 100 &&
+      /^\d[\d.,\s]*\p{L}{0,3}$/u.test(squash(el.textContent))
+    ) {
+      copy.textContent = ` ${label} `;
+      return copy;
     }
 
     let children: Iterable<Node> = el.childNodes;
@@ -236,7 +263,7 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
 
   let timedOut = false;
   try {
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
+    await page.goto(videoPageUrl(url), { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
   } catch (err) {
     if (!(err instanceof Error) || !main.response) throw err;
     if (/ERR_ABORTED/.test(err.message)) {
@@ -259,6 +286,7 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
       title: "",
       html: "",
       text: fence(await main.response.text()),
+      captions: "",
       status: main.response.status(),
       finalUrl: page.url(),
       warnings,
@@ -271,6 +299,25 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
   }
 
   const found = await extract(page);
+  const status = main.response?.status() ?? 0;
+  const videos = await readVideos(page).catch(() => ({
+    markdown: "",
+    replacesPage: false,
+    warnings: ["the videos on this page could not be checked for captions."],
+  }));
+  if (videos.replacesPage) {
+    return {
+      title: found.title,
+      html: "",
+      text: videos.markdown,
+      captions: "",
+      status,
+      finalUrl: page.url(),
+      warnings: [...warnings, ...videos.warnings],
+    };
+  }
+  warnings.push(...videos.warnings);
+
   if (found.length < THIN_TEXT) {
     warnings.push(
       `almost no text (${found.length} characters); the page may be empty, blocked or behind a login.`
@@ -287,7 +334,8 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
     title: found.title,
     html: found.html,
     text: "",
-    status: main.response?.status() ?? 0,
+    captions: videos.markdown,
+    status,
     finalUrl: page.url(),
     warnings,
   };
