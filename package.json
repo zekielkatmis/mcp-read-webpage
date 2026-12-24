@@ -1,6 +1,6 @@
 {
   "name": "readany-mcp",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "mcpName": "io.github.zekielkatmis/readany",
   "description": "MCP server that reads web pages, PDF files and video transcripts in headless Chrome and returns clean Markdown in parts that fit an agent's context",
   "license": "MIT",
