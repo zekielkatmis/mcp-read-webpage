@@ -213,37 +213,44 @@ export class BrowserManager {
   async withPage<T>(fn: (page: Page) => Promise<T>): Promise<T> {
     await this.acquireSlot();
 
-    let context: BrowserContext | null = null;
+    let opening: Promise<BrowserContext> | undefined;
     let timer: NodeJS.Timeout | undefined;
     try {
       const browser = await this.getBrowser();
-      context = await browser.createBrowserContext();
-      const page = await context.newPage();
-
-      // An open alert or confirm dialog blocks the page.
-      page.on("dialog", (dialog) => void dialog.dismiss().catch(() => {}));
-
-      await page.setUserAgent(USER_AGENT);
-      await page.setViewport({ width: 1366, height: 768 });
-      await page.setRequestInterception(true);
-      page.on("request", (req) => {
-        const action = BLOCKED_RESOURCES.has(req.resourceType()) ? req.abort() : req.continue();
-        // A request that is cut off when the page closes must not crash the process.
-        void action.catch(() => {});
-      });
-
+      // The limit covers everything after the start of Chrome.
       const deadline = new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error(`The page was not read within ${DEADLINE_MS / 1000} seconds, so reading stopped.`)),
           DEADLINE_MS
         );
       });
-      return await Promise.race([fn(page), deadline]);
+      opening = browser.createBrowserContext();
+      return await Promise.race([opening.then((context) => this.preparePage(context)).then(fn), deadline]);
     } finally {
       clearTimeout(timer);
-      await context?.close().catch(() => {});
-      this.releaseSlot();
+      // Do not make the caller wait for a page that is slow to close. Its slot is free after that.
+      void Promise.resolve(opening)
+        .then((context) => context?.close())
+        .catch(() => {})
+        .finally(() => this.releaseSlot());
     }
+  }
+
+  private async preparePage(context: BrowserContext): Promise<Page> {
+    const page = await context.newPage();
+
+    // An open alert or confirm dialog blocks the page.
+    page.on("dialog", (dialog) => void dialog.dismiss().catch(() => {}));
+
+    await page.setUserAgent(USER_AGENT);
+    await page.setViewport({ width: 1366, height: 768 });
+    await page.setRequestInterception(true);
+    page.on("request", (req) => {
+      const action = BLOCKED_RESOURCES.has(req.resourceType()) ? req.abort() : req.continue();
+      // A request that is cut off when the page closes must not crash the process.
+      void action.catch(() => {});
+    });
+    return page;
   }
 
   /** Closes the browser. Used by the idle timer and at shutdown. */
