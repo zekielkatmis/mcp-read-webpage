@@ -1,0 +1,45 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.zekielkatmis/read-webpage",
+  "title": "Read Webpage",
+  "description": "Reads web pages, PDF files and video transcripts in headless Chrome. Returns Markdown for agents.",
+  "repository": {
+    "url": "https://github.com/zekielkatmis/mcp-read-webpage",
+    "source": "github",
+    "id": "1510019763"
+  },
+  "version": "1.4.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "mcp-read-webpage",
+      "version": "1.4.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "PUPPETEER_EXECUTABLE_PATH",
+          "description": "Path of the Chrome to use. Without it, the server downloads Chrome on the first read.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "READ_WEBPAGE_NO_SANDBOX",
+          "description": "Set to 1 to turn the Chrome sandbox off. Use it only in a container that does not support the sandbox.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "READ_WEBPAGE_DEADLINE_MS",
+          "description": "Time limit for one read in milliseconds. The default is 45000.",
+          "isRequired": false,
+          "format": "number",
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

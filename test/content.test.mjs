@@ -62,8 +62,8 @@ describe("status and final address", () => {
     assert.match(r.text, /Warning: almost no text/);
   });
 
-  test("PDF, image and empty responses give the reason", async () => {
-    assert.match((await read("/pdf")).text, /not a web page.*application\/pdf/);
+  test("download, image and empty responses give the reason", async () => {
+    assert.match((await read("/zip")).text, /not a web page.*application\/zip/);
     assert.match((await read("/png")).text, /not a web page.*image\/png/);
     assert.match((await read("/204")).text, /not a web page.*HTTP 204/);
   });

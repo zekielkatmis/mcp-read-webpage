@@ -229,11 +229,52 @@ After a pause
 `;
 
 /** Serves the test pages on 127.0.0.1 and records the requests. */
+/** Builds a small PDF. Each page is a list of text lines. A page without lines has no text. */
+export function pdfFile(pages, { title = "", locked = false } = {}) {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${4 + 2 * i} 0 R`).join(" ")}] >>`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  pages.forEach((lines, i) => {
+    const stream = lines.length ? `BT /F1 12 Tf 72 720 Td 14 TL ${lines.map((line) => `(${line}) Tj T*`).join(" ")} ET` : "";
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + 2 * i} 0 R >>`,
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`
+    );
+  });
+  let trailer = `/Size ${objects.length + 1} /Root 1 0 R`;
+  if (title) trailer += ` /Info ${objects.push(`<< /Title (${title}) >>`)} 0 R`;
+  if (locked) {
+    // The password values are not valid for any password, so the file cannot be opened.
+    const value = "<" + "5a".repeat(32) + ">";
+    const id = "<" + "0123456789abcdef".repeat(2) + ">";
+    trailer += ` /Encrypt ${objects.push(`<< /Filter /Standard /V 1 /R 2 /O ${value} /U ${value} /P -44 >>`)} 0 R /ID [${id} ${id}]`;
+  }
+  trailer = trailer.replace(/\/Size \d+/, `/Size ${objects.length + 1}`);
+
+  let file = "%PDF-1.4\n";
+  const offsets = objects.map((body, i) => {
+    const offset = file.length;
+    file += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return offset;
+  });
+  const xref = file.length;
+  file += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  file += offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  file += `trailer\n<< ${trailer} >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(file, "latin1");
+}
+
+const PDF = { "content-type": "application/pdf" };
+
 export async function startSite() {
   const requests = [];
+  const headers = [];
   const server = http.createServer((req, res) => {
     const path = req.url.split("?")[0];
     requests.push(path);
+    headers.push({ path, userAgent: req.headers["user-agent"], cookie: req.headers.cookie ?? "" });
     const send = (status, body, headers = {}) => {
       res.writeHead(status, { "content-type": "text/html; charset=utf-8", ...headers });
       res.end(body);
@@ -261,8 +302,40 @@ export async function startSite() {
         return send(200, "<rss><t_a>x</t_a></rss>", { "content-type": "application/xml" });
       case "/txt":
         return send(200, "def a_b():\n    ```x```", { "content-type": "text/plain" });
-      case "/pdf":
-        return send(200, "%PDF-1.4", { "content-type": "application/pdf" });
+      case "/doc.pdf":
+        return send(
+          200,
+          pdfFile([["First page line", "Battery capacity 6400 mAh"], ["Second page line"]], { title: "Test Manual" }),
+          PDF
+        );
+      case "/pdf-login":
+        res.writeHead(302, { location: "/private.pdf", "set-cookie": "session=1; Path=/; SameSite=Lax" });
+        return res.end();
+      case "/private.pdf":
+        return /session=1/.test(req.headers.cookie ?? "")
+          ? send(200, pdfFile([["Private text"]]), PDF)
+          : send(403, "no cookie");
+      case "/scan.pdf":
+        return send(200, pdfFile([[], []]), PDF);
+      case "/mixed.pdf":
+        return send(200, pdfFile([["Text page"], []]), PDF);
+      case "/locked.pdf":
+        return send(200, pdfFile([["Secret"]], { locked: true }), PDF);
+      case "/broken.pdf":
+        return send(200, "%PDF-1.4", PDF);
+      case "/html.pdf":
+        return send(200, "<p>this is HTML</p>", PDF);
+      case "/attachment":
+        return send(200, pdfFile([["Attached text"]]), {
+          "content-type": "application/octet-stream",
+          "content-disposition": 'attachment; filename="manual.pdf"',
+        });
+      case "/big.pdf":
+        res.writeHead(200, { ...PDF, "content-length": 60 * 1024 * 1024 });
+        res.write("%PDF-1.4\n");
+        return undefined;
+      case "/zip":
+        return send(200, "PK", { "content-type": "application/zip" });
       case "/png":
         return send(200, "x", { "content-type": "image/png" });
       case "/slowdata":
@@ -281,6 +354,7 @@ export async function startSite() {
   return {
     base: `http://127.0.0.1:${server.address().port}`,
     requests,
+    headers,
     close() {
       server.closeAllConnections();
       server.close();

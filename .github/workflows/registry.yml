@@ -1,0 +1,44 @@
+# Lists the server in the official MCP Registry. Runs when a version tag is pushed.
+# The npm package of that version must be published first; this job waits for it.
+name: registry
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write # Proves to the registry that this repository publishes the server.
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.41
+    steps:
+      - uses: actions/checkout@v7
+      - name: The versions in package.json and server.json are the same
+        run: |
+          package=$(jq -r .version package.json)
+          test "$(jq -r .version server.json)" = "$package"
+          test "$(jq -r '.packages[0].version' server.json)" = "$package"
+          test "$(jq -r .name server.json)" = "$(jq -r .mcpName package.json)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$package"; fi
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+      - run: ./mcp-publisher validate
+      - run: ./mcp-publisher wait-for-npm --timeout 15m
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish --skip-existing

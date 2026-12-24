@@ -1,5 +1,6 @@
 import type { HTTPResponse, Page } from "puppeteer";
 import { fence } from "./markdown.js";
+import { downloadPdf, isPdf, readPdf } from "./pdf.js";
 import { readVideos, videoPageUrl } from "./video.js";
 
 const NAV_TIMEOUT_MS = 30_000;
@@ -18,7 +19,7 @@ export interface PageResult {
   title: string;
   /** HTML of the page. Empty for text responses (JSON, XML, plain text). */
   html: string;
-  /** Unchanged text response, inside a code block, or the text of a video page. */
+  /** Unchanged text response, inside a code block, or the text of a video page or a PDF. */
   text: string;
   /** Captions of the videos on the page, as Markdown. */
   captions: string;
@@ -262,19 +263,42 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
   const contentType = () => main.response?.headers()["content-type"] ?? "";
 
   let timedOut = false;
+  let aborted = false;
   try {
     await page.goto(videoPageUrl(url), { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
   } catch (err) {
     if (!(err instanceof Error) || !main.response) throw err;
+    // Chrome stops the navigation when the response is a download.
     if (/ERR_ABORTED/.test(err.message)) {
-      throw new Error(
-        "This is not a web page (download or empty response): " +
-          `content-type ${contentType() || "none"}, HTTP ${main.response.status()}.`
-      );
+      aborted = true;
+    } else if (err.name === "TimeoutError") {
+      timedOut = true;
+      warnings.push("the page did not finish loading; content may be missing.");
+    } else {
+      throw err;
     }
-    if (err.name !== "TimeoutError") throw err;
-    timedOut = true;
-    warnings.push("the page did not finish loading; content may be missing.");
+  }
+
+  // Chrome shows a PDF in a viewer or saves it. The text is in neither.
+  if (main.response && isPdf(main.response)) {
+    const response = main.response;
+    const name = decodeURIComponent(new URL(response.url()).pathname.split("/").pop() ?? "");
+    const pdf = await readPdf(await downloadPdf(page, response), name);
+    return {
+      title: pdf.title,
+      html: "",
+      text: pdf.markdown,
+      captions: "",
+      status: response.status(),
+      finalUrl: response.url(),
+      warnings: [...warnings, ...pdf.warnings],
+    };
+  }
+  if (aborted && main.response) {
+    throw new Error(
+      "This is not a web page (download or empty response): " +
+        `content-type ${contentType() || "none"}, HTTP ${main.response.status()}.`
+    );
   }
 
   const type = contentType();

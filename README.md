@@ -1,11 +1,14 @@
 # mcp-read-webpage
 
 An MCP server with one tool: it opens a web page in headless Chrome and returns clean
-Markdown. It is made for AI agents.
+Markdown. It also reads PDF files and video transcripts. It is made for AI agents.
 
 - **It fits the context.** Long pages come in parts of 40,000 characters. The agent asks for
   the next part only if it needs it.
+- **It finds one fact.** With `find`, only the parts of a long page that have your words come
+  back.
 - **It runs JavaScript.** Content that loads late, redirects and web components work.
+- **It reads PDF files.** A PDF address returns the text, page by page.
 - **It reads videos.** Captions come as text with time marks. A YouTube address returns the
   description and the transcript.
 - **It reports what happened.** The result has the HTTP status and the final address. A 404
@@ -65,7 +68,8 @@ fails with `No usable sandbox`. Choose the fix for your system:
 |-----------|------|----------|-------------|
 | `url` | string | Yes | Address of the page. Only http and https are allowed. |
 | `start_index` | number | No | Character to start from. The default is 0. |
-| `max_length` | number | No | Maximum characters in one part. The default is 40,000. |
+| `max_length` | number | No | Maximum characters in one part. The default is 40,000, or 10,000 with `find`. |
+| `find` | string | No | Words to search for. Only the parts of the page that have them come back. |
 
 Example result:
 
@@ -85,6 +89,27 @@ A long page ends with a line like this:
 ```
 
 The next call reads from memory for 5 minutes and does not open the page again.
+
+### Find
+
+To get one fact from a long page, pass `find` with one or more words. This is the result for
+`find: "edge 3 pro tl"` on a shop page of 19,000 characters:
+
+```text
+3 parts have all the words: edge, 3, pro, tl. To see more around a part, read from its start_index.
+
+[start_index=350] under "roborock qrevo edge 3 pro"
+[Roborock Edge 3 Pro Robot Vacuum - White | 4.0 | (34) | 68.000 TL | Add to cart](https://...)
+```
+
+- A part is a paragraph, a list item, a table row or a link. A table row comes with the header
+  of its table.
+- If no part has all the words, the parts with the most words come back. The result says so.
+- Case and accents do not matter.
+- A word matches at the start of a word: `pro` finds `Pro` and `products`, but not `improve`.
+- A number matches a complete number: `3` does not find `13` or `36`.
+- A word that is only in a link address does not count.
+- A page that was read in the last 5 minutes is not opened again.
 
 ### What you get
 
@@ -110,9 +135,19 @@ Automatic captions often misspell product names. The result warns about them.
 To research a topic, let the agent read
 `https://www.youtube.com/results?search_query=your+words` first and then open the videos.
 
+### PDF files
+
+- A PDF address returns the text with a heading for each page. `find` and `start_index` work
+  as on a web page.
+- Chrome downloads the file, so the request has the same cookies as the page.
+- A scanned page has no text. The result says how many pages are empty. The tool does not
+  read text in pictures.
+- A table in a PDF comes as lines of text, not as a table.
+- A PDF with a password and a PDF of more than 40 MB are not read. The error gives the reason.
+
 ### Limits
 
-- PDF files and downloads are not read. The error gives the reason.
+- Downloads other than PDF files are not read. The error gives the reason.
 - Content inside an `iframe` is not read.
 - Content that loads only when you scroll is missing.
 - Text that an external stylesheet hides stays in the output, because stylesheets are not
