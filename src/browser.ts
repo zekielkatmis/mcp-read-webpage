@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { addExtra } from "puppeteer-extra";
 import vanillaPuppeteer from "puppeteer";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
@@ -6,12 +8,12 @@ import type { Browser, BrowserContext, Page } from "puppeteer";
 const puppeteer = addExtra(vanillaPuppeteer as never);
 puppeteer.use(StealthPlugin());
 
-// ---- Ayarlar ----
+// ---- Settings ----
 const USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-// Engellenecek kaynak türleri. Sayfa hızını artırır, kaynak tüketimini azaltır.
+// Resource types to block. Pages load faster and use less memory.
 const BLOCKED_RESOURCES = new Set(["image", "font", "media", "stylesheet"]);
 
 function envMs(name: string, fallback: number): number {
@@ -19,13 +21,13 @@ function envMs(name: string, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-// Tarayıcı bu süre boşta kalırsa kapatılır. Arka planda süreç bırakmaz.
+// Chrome closes after this idle time. No process stays in the background.
 const IDLE_SHUTDOWN_MS = envMs("READ_WEBPAGE_IDLE_MS", 60_000);
 
-// Bir okumanın toplam süre sınırı. Takılan sayfa çağrıyı sonsuza kadar tutamaz.
+// Time limit for one read. A page that hangs cannot hold the call forever.
 const DEADLINE_MS = envMs("READ_WEBPAGE_DEADLINE_MS", 45_000);
 
-// Aynı anda açılan en fazla sayfa sayısı. Fazlası sırada bekler.
+// Maximum number of pages open at the same time. Other reads wait in line.
 const MAX_PAGES = 5;
 
 const LAUNCH_ARGS = [
@@ -35,14 +37,52 @@ const LAUNCH_ARGS = [
   "--disable-background-networking",
 ];
 
-// Sandbox varsayılan olarak açıktır. Yalnız sandbox desteklemeyen konteynerde kapatın.
+// The Chrome sandbox is on by default. Turn it off only in a container that does not support it.
 if (process.env.READ_WEBPAGE_NO_SANDBOX === "1") {
   LAUNCH_ARGS.push("--no-sandbox");
 }
 
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 /**
- * Tek bir Chrome örneğini yönetir. Örnek bir kez açılır ve yeniden kullanılır.
- * Boşta kalınca kapanır. Kopma olunca sonraki istekte yeniden açılır.
+ * Downloads the Chrome build that the installed Puppeteer expects.
+ * Package managers often block install scripts, so the download at install time may not happen.
+ */
+async function downloadChrome(): Promise<void> {
+  const cli = fileURLToPath(import.meta.resolve("puppeteer/internal/node/cli.js"));
+  console.error("read-webpage: Chrome is missing, downloading it once");
+  // stdout carries the MCP protocol, so the child must not write to it.
+  const child = spawn(process.execPath, [cli, "browsers", "install", "chrome"], { stdio: "ignore" });
+  const code = await new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", resolve);
+  });
+  if (code !== 0) {
+    throw new Error(
+      `Chrome is not installed and the download failed. To see the reason, run: ` +
+        `"${process.execPath}" "${cli}" browsers install chrome\n` +
+        "To use another Chrome, set PUPPETEER_EXECUTABLE_PATH to its path."
+    );
+  }
+}
+
+/** Explains a failed start so that an agent or its user can fix it. */
+async function launchError(err: unknown): Promise<Error> {
+  const reason = errorText(err);
+  const path = await vanillaPuppeteer.executablePath().catch(() => "unknown");
+  const advice = /sandbox/i.test(reason)
+    ? "This system does not allow the Chrome sandbox. In a container, set READ_WEBPAGE_NO_SANDBOX=1."
+    : process.env.PUPPETEER_EXECUTABLE_PATH
+      ? "PUPPETEER_EXECUTABLE_PATH sets this path. Correct it or remove the variable."
+      : "If this Chrome is damaged, delete its folder and call the tool again. The server then downloads it again.";
+  return new Error(`Chrome did not start: ${reason}\nChrome path: ${path}\n${advice}`);
+}
+
+/**
+ * Manages one Chrome instance. It starts on the first read and is reused.
+ * It closes when idle. After a crash, the next read starts it again.
  */
 export class BrowserManager {
   private browser: Browser | null = null;
@@ -51,7 +91,7 @@ export class BrowserManager {
   private waiters: Array<() => void> = [];
   private idleTimer: NodeJS.Timeout | null = null;
 
-  /** Çalışan tarayıcıyı döndürür. Yoksa açar. Eşzamanlı çağrıları tek açılışta birleştirir. */
+  /** Returns the running browser or starts it. Parallel calls share one start. */
   private async getBrowser(): Promise<Browser> {
     if (this.browser && this.browser.connected) {
       return this.browser;
@@ -69,25 +109,28 @@ export class BrowserManager {
   }
 
   private async launch(): Promise<Browser> {
-    let browser: Browser;
-    try {
-      browser = (await puppeteer.launch({
+    const start = async () =>
+      (await puppeteer.launch({
         headless: true,
-        // Sunucu SIGKILL alsa bile boru kapanır ve Chrome kendini kapatır.
+        // If the server is killed, the pipe closes and Chrome exits on its own.
         pipe: true,
         protocolTimeout: DEADLINE_MS,
         args: LAUNCH_ARGS,
       })) as Browser;
+
+    let browser: Browser;
+    try {
+      browser = await start();
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      throw new Error(
-        `Chrome açılamadı: ${reason}\n` +
-          "Chrome kurulu değilse `npx puppeteer browsers install chrome` çalıştırın. " +
-          "Başka bir Chrome kullanmak için PUPPETEER_EXECUTABLE_PATH değişkenine yolunu yazın."
-      );
+      const missing = /Could not find Chrome/i.test(errorText(err));
+      if (!missing || process.env.PUPPETEER_SKIP_DOWNLOAD) throw await launchError(err);
+      await downloadChrome();
+      browser = await start().catch(async (retryErr) => {
+        throw await launchError(retryErr);
+      });
     }
 
-    // Beklenmedik kopmada tekil referansı sıfırla.
+    // Forget the browser if it disconnects unexpectedly.
     browser.on("disconnected", () => {
       if (this.browser === browser) {
         this.browser = null;
@@ -98,7 +141,7 @@ export class BrowserManager {
     return browser;
   }
 
-  /** Boş yer varsa hemen döner. Yoksa bir okuma bitene kadar bekler. */
+  /** Returns at once if a slot is free. Otherwise waits until a read ends. */
   private async acquireSlot(): Promise<void> {
     if (this.active < MAX_PAGES) {
       this.active += 1;
@@ -108,7 +151,7 @@ export class BrowserManager {
     await new Promise<void>((resolve) => this.waiters.push(resolve));
   }
 
-  /** Yeri sıradaki isteğe devreder. Sırada istek yoksa boşta kapatma sayacını başlatır. */
+  /** Gives the slot to the next read in line. If there is none, starts the idle timer. */
   private releaseSlot(): void {
     const next = this.waiters.shift();
     if (next) {
@@ -126,7 +169,7 @@ export class BrowserManager {
     }
   }
 
-  /** Aktif istek kalmayınca boşta kapatma sayacını başlatır. */
+  /** Starts the idle timer when no read is active. */
   private armIdleTimer(): void {
     this.clearIdleTimer();
     if (this.active > 0) {
@@ -139,8 +182,8 @@ export class BrowserManager {
   }
 
   /**
-   * İstek süresince yalıtılmış bir sayfa sağlar. Her istek kendi bağlamını kullanır.
-   * Çerezler ve localStorage istekler arasında taşınmaz, açılan popup'lar da kapanır.
+   * Provides an isolated page for one read. Each read has its own browser context.
+   * Cookies and localStorage do not carry over, and popups close with the context.
    */
   async withPage<T>(fn: (page: Page) => Promise<T>): Promise<T> {
     await this.acquireSlot();
@@ -152,7 +195,7 @@ export class BrowserManager {
       context = await browser.createBrowserContext();
       const page = await context.newPage();
 
-      // Açık kalan alert/confirm penceresi sayfayı kilitler.
+      // An open alert or confirm dialog blocks the page.
       page.on("dialog", (dialog) => void dialog.dismiss().catch(() => {}));
 
       await page.setUserAgent(USER_AGENT);
@@ -160,13 +203,13 @@ export class BrowserManager {
       await page.setRequestInterception(true);
       page.on("request", (req) => {
         const action = BLOCKED_RESOURCES.has(req.resourceType()) ? req.abort() : req.continue();
-        // Sayfa kapanırken yarım kalan istek süreci düşürmesin.
+        // A request that is cut off when the page closes must not crash the process.
         void action.catch(() => {});
       });
 
       const deadline = new Promise<never>((_, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`Sayfa ${DEADLINE_MS / 1000} saniyede okunamadı, okuma durduruldu.`)),
+          () => reject(new Error(`The page was not read within ${DEADLINE_MS / 1000} seconds, so reading stopped.`)),
           DEADLINE_MS
         );
       });
@@ -178,7 +221,7 @@ export class BrowserManager {
     }
   }
 
-  /** Tarayıcıyı kapatır. Boşta kapatma ve süreç sonlanmasında kullanılır. */
+  /** Closes the browser. Used by the idle timer and at shutdown. */
   async close(): Promise<void> {
     this.clearIdleTimer();
     const browser = this.browser;

@@ -16,22 +16,22 @@ after(async () => {
 
 const read = (path, args) => mcp.read(site.base + path, args);
 
-describe("parçalı okuma", () => {
+describe("reading in parts", () => {
   async function readAll(path) {
     const parts = [];
     let start = 0;
     for (let i = 0; i < 20; i += 1) {
       const { text } = await read(path, { start_index: start });
-      assert.ok(text.length < 41_000, `parça ${text.length} karakter`);
-      const next = /\[Parça .* start_index=(\d+) verin\.\]$/.exec(text);
-      parts.push(text.slice(text.indexOf("\n\n", text.indexOf("HTTP durumu")) + 2).replace(/\n\n\[Parça .*$/, ""));
+      assert.ok(text.length < 41_000, `part has ${text.length} characters`);
+      const next = /\[Part .* start_index=(\d+)\.\]$/.exec(text);
+      parts.push(text.slice(text.indexOf("\n\n", text.indexOf("HTTP status")) + 2).replace(/\n\n\[Part .*$/, ""));
       if (!next) return parts;
       start = Number(next[1]);
     }
-    throw new Error("okuma bitmedi");
+    throw new Error("the read did not end");
   }
 
-  test("5.000 paragraf eksiksiz gelir ve sayfa bir kez açılır", async () => {
+  test("5,000 paragraphs arrive complete and the page opens once", async () => {
     const before = site.requests.filter((path) => path === "/long").length;
     const parts = await readAll("/long");
     const numbers = [...parts.join("\n").matchAll(/Paragraph number (\d+) text/g)].map((m) => Number(m[1]));
@@ -40,25 +40,25 @@ describe("parçalı okuma", () => {
     assert.equal(site.requests.filter((path) => path === "/long").length - before, 1);
   });
 
-  test("tek satırlık uzun metin takılmaz", async () => {
+  test("a long single line does not get stuck", async () => {
     const parts = await readAll("/oneline");
     assert.equal(parts.join("").match(/word/g).length, 30_000);
   });
 
-  test("içerik dışındaki start_index açık mesaj verir", async () => {
+  test("a start_index past the end gives a clear message", async () => {
     const r = await read("/ok", { start_index: 9_999 });
     assert.equal(r.isError, true);
-    assert.match(r.text, /start_index sayfanın dışında/);
+    assert.match(r.text, /start_index is past the end/);
   });
 });
 
-describe("yalıtım", () => {
-  test("çerez ve localStorage sonraki okumaya geçmez", async () => {
+describe("isolation", () => {
+  test("cookies and localStorage do not reach the next read", async () => {
     await read("/set");
     assert.match((await read("/get")).text, /cookie= ls=null/);
   });
 
-  test("popup okuma bitince kapanır", async () => {
+  test("a popup closes when the read ends", async () => {
     await read("/popup");
     await sleep(500);
     const count = site.requests.filter((path) => path === "/childping").length;
@@ -66,14 +66,14 @@ describe("yalıtım", () => {
     assert.equal(site.requests.filter((path) => path === "/childping").length, count);
   });
 
-  test("20 paralel okumanın hepsi tamamlanır", async () => {
+  test("20 parallel reads all finish", async () => {
     const results = await Promise.all(Array.from({ length: 20 }, () => read("/slow")));
     assert.equal(results.filter((r) => /SLOW\\_OK/.test(r.text)).length, 20);
   });
 });
 
-describe("araç tanımı", () => {
-  test("salt okunur olarak işaretlidir", async () => {
+describe("tool definition", () => {
+  test("is marked as read-only", async () => {
     const { result } = await mcp.request("tools/list", {});
     assert.equal(result.tools[0].annotations?.readOnlyHint, true);
     assert.deepEqual(result.tools[0].inputSchema.required, ["url"]);

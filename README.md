@@ -1,131 +1,131 @@
 # mcp-read-webpage
 
-Headless (penceresiz) ve stealth modda çalışan bir MCP sunucusu. Verilen URL'yi
-arka planda ziyaret eder. Sayfanın başlığını ve ana metin içeriğini temiz metin
-olarak döndürür. Ekranda tarayıcı penceresi açılmaz.
+An MCP server with one tool: it opens a web page in headless Chrome and returns clean
+Markdown. It is made for AI agents.
 
-## Kurulum
+- **It fits the context.** Long pages come in parts of 40,000 characters. The agent asks for
+  the next part only if it needs it.
+- **It runs JavaScript.** Content that loads late, redirects and web components work.
+- **It reports what happened.** The result has the HTTP status and the final address. A 404
+  page is an error, not content.
+- **It runs on your machine.** It needs no API key and no account.
 
-1. Bağımlılıkları kurun.
+## Install
+
+You need Node.js 22.12 or newer. The server is tested on macOS. It is not tested on Linux or
+Windows yet.
+
+### Claude Code
 
 ```bash
-npm install
+claude mcp add -s user read-webpage -- npx -y mcp-read-webpage
 ```
 
-2. Projeyi derleyin.
+### Other clients
 
-```bash
-npm run build
+Add this to the MCP configuration of your client:
+
+```json
+{
+  "mcpServers": {
+    "read-webpage": {
+      "command": "npx",
+      "args": ["-y", "mcp-read-webpage"]
+    }
+  }
+}
 ```
 
-Derleme çıktısı `dist/index.js` dosyasıdır.
+The server uses its own copy of Chrome. If npm did not download it during the install, the
+first read downloads it. That read can take a minute. If your client stops waiting, call the
+tool again.
 
 ## Tool
 
 **read_webpage**
 
-| Parametre | Tip | Zorunlu | Açıklama |
-|-----------|-----|---------|----------|
-| `url` | string | Evet | Okunacak sayfanın adresi. Yalnız http ve https okunur. |
-| `start_index` | sayı | Hayır | Okumanın başlayacağı karakter. Varsayılan 0. |
-| `max_length` | sayı | Hayır | Bir parçadaki en fazla karakter. Varsayılan 40.000. |
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `url` | string | Yes | Address of the page. Only http and https are allowed. |
+| `start_index` | number | No | Character to start from. The default is 0. |
+| `max_length` | number | No | Maximum characters in one part. The default is 40,000. |
 
-Sonuç başlık, son adres, HTTP durumu, uyarılar ve Markdown içerikten oluşur.
-Durum 400 veya üstüyse sonuç hata olarak işaretlenir.
+Example result:
 
-İşleyiş:
+```text
+# Example Domain
 
-1. Araç adresi denetler. `file:`, `view-source:` ve `data:` adreslerini reddeder.
-2. Chrome `headless: true` modda ve sandbox açık başlar.
-3. `image`, `font`, `media`, `stylesheet` kaynakları engellenir.
-4. Sayfa `domcontentloaded` ile açılır. Araç en az 1,5 saniye bekler. Ağ meşgulse
-   bekleme 5 saniyeye uzar.
-5. Araç yönlendirmeleri izler ve son sayfayı okur.
-6. Araç ana bölümü seçer. Bölüm sayfanın yarısından azsa sayfanın tamamını alır.
-7. Gizli metin, `nav`, `footer`, `iframe` ve betikler çıktıya girmez.
-8. İçerik Markdown'a dönüştürülür. Tablolar ve kod blokları korunur, bağlantılar tam
-   adrese çevrilir. Görsellerin yalnız alternatif metni kalır.
-9. JSON, XML ve düz metin yanıtları değişmeden döner.
+URL: https://example.com/
+HTTP status: 200
 
-### Uzun sayfalar
+This domain is for use in documentation examples without needing permission. ...
+```
 
-Uzun sayfa parça parça gelir. Parçanın sonunda sonraki `start_index` değeri yazar.
-Devam çağrısı 5 dakika içinde gelirse sayfa yeniden açılmaz.
+A long page ends with a line like this:
 
-### Sınırlar
+```text
+[Part 0-38712 of 66820 characters. To read on, call again with start_index=38712.]
+```
 
-- PDF ve indirme adresleri okunmaz. Araç nedeni bildirir.
-- `iframe` içeriği okunmaz.
-- Yalnız kaydırınca yüklenen içerik gelmez.
-- Harici stil dosyasıyla gizlenen metin çıktıda kalır, çünkü stil dosyaları yüklenmez.
-- `localhost` ve yerel ağ adresleri okunur. Aracı paylaşılan bir sunucuda çalıştırmayın.
+The next call reads from memory for 5 minutes and does not open the page again.
 
-## Tarayıcı yaşam döngüsü
+### What you get
 
-Chrome tek örnek (singleton) olarak yönetilir. Performans için her istekte yeniden
-açılmaz.
+- Tables and code blocks stay intact. Links become absolute.
+- Images are not loaded. Only their alt text stays.
+- Menus in `nav`, footers, scripts, iframes and hidden text are left out.
+- If the page has one main part that holds most of the text, only that part is returned. The
+  result says how much was left out.
+- JSON, XML and plain text responses are returned unchanged.
 
-- İlk istekte Chrome açılır. Sonraki istekler aynı örneği kullanır.
-- Her istek ayrı bir tarayıcı bağlamı açar. Çerezler istekler arasında taşınmaz.
-- Aynı anda en fazla 5 sayfa açılır. Diğer istekler sırada bekler.
-- Bir okuma en fazla 45 saniye sürer.
-- Tarayıcı 60 saniye boşta kalırsa kapanır.
-- Tarayıcı beklenmedik şekilde koparsa sonraki istekte yeniden açılır.
-- İstemci bağlantıyı kapatınca veya sunucu sonlanınca Chrome da kapanır.
+### Limits
 
-## Ortam değişkenleri
+- PDF files and downloads are not read. The error gives the reason.
+- Content inside an `iframe` is not read.
+- Content that loads only when you scroll is missing.
+- Text that an external stylesheet hides stays in the output, because stylesheets are not
+  loaded.
+- The tool cannot sign in to sites. Every read starts without cookies.
 
-| Değişken | Açıklama |
-|----------|----------|
-| `PUPPETEER_EXECUTABLE_PATH` | Kullanılacak Chrome dosyasının yolu. |
-| `READ_WEBPAGE_IDLE_MS` | Boşta kapatma süresi. Varsayılan 60000. |
-| `READ_WEBPAGE_DEADLINE_MS` | Bir okumanın süre sınırı. Varsayılan 45000. |
-| `READ_WEBPAGE_NO_SANDBOX` | `1` değeri Chrome sandbox'ını kapatır. Yalnız sandbox desteklemeyen konteynerde kullanın. |
+## Security
 
-## Test
+- The Chrome sandbox is on.
+- `file:`, `view-source:` and `data:` addresses are rejected.
+- Each read has its own browser context. Cookies do not carry over to the next read.
+- Addresses on `localhost` and on your local network can be read. Do not run this server as a
+  shared service.
+- Web pages can contain instructions for the agent. The tool description tells the agent that
+  the text does not come from the user, but this is not a full protection.
+
+The server uses the stealth plugin of
+[puppeteer-extra](https://github.com/berstend/puppeteer-extra). You are responsible for
+following the terms of the sites that you read.
+
+## Settings
+
+Set these as environment variables.
+
+| Variable | Description |
+|----------|-------------|
+| `PUPPETEER_EXECUTABLE_PATH` | Path of the Chrome to use. |
+| `PUPPETEER_CACHE_DIR` | Folder for the downloaded Chrome. The default is `~/.cache/puppeteer`. |
+| `PUPPETEER_SKIP_DOWNLOAD` | `1` turns the Chrome download off. |
+| `READ_WEBPAGE_IDLE_MS` | Chrome closes after this idle time. The default is 60000. |
+| `READ_WEBPAGE_DEADLINE_MS` | Time limit for one read. The default is 45000. |
+| `READ_WEBPAGE_NO_SANDBOX` | `1` turns the Chrome sandbox off. Use it only in a container that does not support the sandbox. |
+
+At most 5 pages are open at the same time. Other reads wait in line. When the client
+disconnects, the server and Chrome close.
+
+## Development
 
 ```bash
+npm install
 npm test
 ```
 
-Testler `127.0.0.1` üzerinde kendi sayfalarını sunar. Dış siteye bağlanmaz.
+The tests serve their own pages on `127.0.0.1` and do not connect to other sites.
 
-## İstemci yapılandırması
+## License
 
-Mutlak yolu kendi sisteminize göre düzenleyin.
-
-### Claude Desktop (`claude_desktop_config.json`)
-
-macOS yolu: `~/Library/Application Support/Claude/claude_desktop_config.json`
-
-```json
-{
-  "mcpServers": {
-    "read-webpage": {
-      "command": "node",
-      "args": ["/path/to/mcp-read-webpage/dist/index.js"]
-    }
-  }
-}
-```
-
-### Cursor (`mcp.json`)
-
-```json
-{
-  "mcpServers": {
-    "read-webpage": {
-      "command": "node",
-      "args": ["/path/to/mcp-read-webpage/dist/index.js"]
-    }
-  }
-}
-```
-
-Yapılandırmayı ekleyin. İstemciyi yeniden başlatın.
-
-## Notlar
-
-- Puppeteer, `npm install` sırasında uyumlu Chrome sürümünü indirir.
-- Chrome açılmazsa `npx puppeteer browsers install chrome` komutunu çalıştırın.
-- Mevcut bir Chrome kullanmak için `PUPPETEER_EXECUTABLE_PATH` değişkenine yolunu yazın.
+[MIT](LICENSE)

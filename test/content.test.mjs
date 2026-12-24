@@ -16,83 +16,83 @@ after(async () => {
 
 const read = (path, args) => mcp.read(site.base + path, args);
 
-describe("adres denetimi", () => {
+describe("address check", () => {
   for (const url of ["file:///etc/hosts", "view-source:file:///etc/hosts", "data:text/html,<p>x</p>", "javascript:1"]) {
-    test(`${url} reddedilir`, async () => {
+    test(`${url} is rejected`, async () => {
       const r = await mcp.read(url);
       assert.equal(r.isError, true);
-      assert.match(r.text, /Yalnız http ve https/);
+      assert.match(r.text, /Only http and https/);
       assert.doesNotMatch(r.text, /127\.0\.0\.1\s+localhost/);
     });
   }
 
-  test("file: adresine yönlendirme içerik sızdırmaz", async () => {
+  test("a redirect to file: leaks nothing", async () => {
     const r = await read("/redirfile");
     assert.equal(r.isError, true);
     assert.doesNotMatch(r.text, /localhost/);
   });
 
-  test("şemasız yerel adres http ile açılır", async () => {
+  test("a local address without a scheme opens over http", async () => {
     const r = await mcp.read(`${site.base.replace("http://", "")}/ok`);
     assert.equal(r.isError, false);
     assert.match(r.text, /OK\\_CONTENT/);
   });
 });
 
-describe("durum ve son adres", () => {
-  test("404 ve 500 hata olarak döner", async () => {
+describe("status and final address", () => {
+  test("404 and 500 are returned as errors", async () => {
     const notFound = await read("/404");
     assert.equal(notFound.isError, true);
-    assert.match(notFound.text, /HTTP durumu: 404/);
+    assert.match(notFound.text, /HTTP status: 404/);
     assert.match(notFound.text, /Not found page/);
     const broken = await read("/500");
     assert.equal(broken.isError, true);
-    assert.match(broken.text, /HTTP durumu: 500/);
+    assert.match(broken.text, /HTTP status: 500/);
   });
 
-  test("uzun hata sayfası kısa kesilir", async () => {
+  test("a long error page is cut short", async () => {
     const r = await read("/404big");
-    assert.ok(r.text.length < 10_000, `uzunluk ${r.text.length}`);
+    assert.ok(r.text.length < 10_000, `length ${r.text.length}`);
   });
 
-  test("yönlendirmede son adres yazılır", async () => {
+  test("a redirect reports the final address", async () => {
     const r = await read("/redir");
     assert.match(r.text, new RegExp(`URL: ${site.base}/login`));
-    assert.match(r.text, new RegExp(`İstenen adres: ${site.base}/redir`));
-    assert.match(r.text, /Uyarı: neredeyse hiç metin yok/);
+    assert.match(r.text, new RegExp(`Requested URL: ${site.base}/redir`));
+    assert.match(r.text, /Warning: almost no text/);
   });
 
-  test("PDF, görsel ve boş yanıt nedeni söyler", async () => {
-    assert.match((await read("/pdf")).text, /web sayfası değil.*application\/pdf/);
-    assert.match((await read("/png")).text, /web sayfası değil.*image\/png/);
-    assert.match((await read("/204")).text, /web sayfası değil.*HTTP 204/);
+  test("PDF, image and empty responses give the reason", async () => {
+    assert.match((await read("/pdf")).text, /not a web page.*application\/pdf/);
+    assert.match((await read("/png")).text, /not a web page.*image\/png/);
+    assert.match((await read("/204")).text, /not a web page.*HTTP 204/);
   });
 });
 
-describe("içerik", { concurrency: true }, () => {
-  test("birden çok article varsa hepsi gelir", async () => {
+describe("content", { concurrency: true }, () => {
+  test("all articles are returned when there are several", async () => {
     const { text } = await read("/articles");
     for (const part of ["Body one", "Body two", "Body three"]) assert.match(text, new RegExp(part));
   });
 
-  test("boş main atlanır", async () => {
+  test("an empty main is skipped", async () => {
     assert.match((await read("/emptymain")).text, /SIBLING\\_TEXT/);
   });
 
-  test("başlık main dışındaysa sayfanın tamamı gelir", async () => {
+  test("the whole page is returned when the heading is outside main", async () => {
     const { text } = await read("/product");
     assert.match(text, /PRODUCT\\_TITLE/);
     assert.match(text, /Price 499/);
   });
 
-  test("uzun kenar menüsü alınmaz ve bu yazılır", async () => {
+  test("a long side menu is left out and this is reported", async () => {
     const { text } = await read("/docs");
     assert.match(text, /DOC\\_TITLE/);
     assert.doesNotMatch(text, /SIDE\\_LINK/);
-    assert.match(text, /Uyarı: yalnız <main> bölümü alındı/);
+    assert.match(text, /Warning: only the <main> part is returned/);
   });
 
-  test("gizli metin gelmez, açılır bölüm ve seçenekler gelir", async () => {
+  test("hidden text is left out, collapsed sections and options are kept", async () => {
     const { text } = await read("/hidden");
     assert.match(text, /VISIBLE/);
     assert.match(text, /DETAILS\\_TEXT/);
@@ -100,20 +100,20 @@ describe("içerik", { concurrency: true }, () => {
     assert.doesNotMatch(text, /_HIDDEN|DIALOG\\_CLOSED/);
   });
 
-  test("gövdenin tamamı gizliyse metin yine gelir", async () => {
+  test("text is returned when the whole body is hidden", async () => {
     const { text } = await read("/hiddenbody");
     assert.match(text, /REVEALED\\_LATER/);
-    assert.match(text, /Uyarı: sayfa, metnini gizli olarak işaretlemiş/);
+    assert.match(text, /Warning: the page marks its text as hidden/);
   });
 
-  test("shadow DOM okunur", async () => {
+  test("shadow DOM is read", async () => {
     const { text } = await read("/shadow");
     assert.match(text, /SHADOW\\_TEXT/);
     assert.equal(text.match(/SLOTTED/g)?.length, 1);
     assert.ok(text.includes(`[L](${site.base}/rel/y)`));
   });
 
-  test("bağlantılar tam adrese çevrilir, görsel verisi gelmez", async () => {
+  test("links become absolute and image data is left out", async () => {
     const { text } = await read("/links");
     assert.ok(text.includes(`[Guide](${site.base}/docs/guide.html)`));
     assert.ok(text.includes(`[Abs](${site.base}/abs)`));
@@ -122,19 +122,20 @@ describe("içerik", { concurrency: true }, () => {
     assert.ok(text.includes(`[Brand Phone X | 4 | 449 TL](${site.base}/p/1)`), text.slice(-600));
     assert.doesNotMatch(text, /javascript:|#sec|base64/);
     assert.match(text, /Anchor/);
+    assert.match(text, /\*\*Acme\*\* Official Seller Lamp/);
   });
 
-  test("kod blokları satırlarını ve karakterlerini korur", async () => {
+  test("code blocks keep their lines and characters", async () => {
     const { text } = await read("/code");
     assert.ok(text.includes("```\ndef f(x):\n    return x*2\n# not a heading\n```"));
     assert.ok(text.includes("```\nbr1\nbr2\n```"));
     assert.ok(text.includes("```\ndiv1\ndiv2\n```"));
     assert.ok(text.includes("```js\na_b*c\n```"));
-    assert.ok(text.includes("```\nclosed_1\nclosed_2\n```"), "kapalı details içindeki kod");
+    assert.ok(text.includes("```\nclosed_1\nclosed_2\n```"), "code inside a closed details");
     assert.ok(text.includes("```\n1\tcell_a\n2\tcell_b\n```"), text.slice(-300));
   });
 
-  test("tablo Markdown tablosu olur", async () => {
+  test("a table becomes a Markdown table", async () => {
     const { text } = await read("/table");
     const expected = [
       "| Plan | Price | Seats |",
@@ -148,7 +149,7 @@ describe("içerik", { concurrency: true }, () => {
     assert.ok(text.includes("| in1 | in2 |"));
   });
 
-  test("JSON, XML ve düz metin değişmeden gelir", async () => {
+  test("JSON, XML and plain text are returned unchanged", async () => {
     assert.ok((await read("/json")).text.includes('```\n{"a_b":[1,2],"c*":"<b>x</b>"}\n```'));
     assert.ok((await read("/xml")).text.includes("```\n<rss><t_a>x</t_a></rss>\n```"));
     assert.ok((await read("/txt")).text.includes("````\ndef a_b():\n    ```x```\n````"));

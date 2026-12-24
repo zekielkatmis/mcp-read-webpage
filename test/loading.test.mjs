@@ -16,32 +16,32 @@ after(async () => {
 
 const read = (path, args) => mcp.read(site.base + path, args);
 
-describe("bekleme ve yönlendirme", () => {
-  test("geç gelen API içeriği beklenir", async () => {
+describe("waiting and redirects", () => {
+  test("waits for late API content", async () => {
     assert.match((await read("/late")).text, /LATE\\_CONTENT/);
   });
-  test("zamanlayıcıyla gelen içerik beklenir", async () => {
+  test("waits for content added by a timer", async () => {
     assert.match((await read("/timer")).text, /TIMER\\_CONTENT/);
   });
-  test("sürekli istek atan sayfa okumayı uzatmaz", async () => {
+  test("a page that polls does not hold the read", async () => {
     const r = await read("/poll");
     assert.match(r.text, /POLL\\_PAGE/);
-    assert.ok(r.seconds < 8, `${r.seconds} sn`);
+    assert.ok(r.seconds < 8, `${r.seconds} s`);
   });
   for (const path of ["/meta", "/jsnow", "/jsredir"]) {
-    test(`${path} yönlendirmesi izlenir`, async () => {
+    test(`the ${path} redirect is followed`, async () => {
       const { text } = await read(path);
       assert.match(text, /TARGET\\_CONTENT/);
       assert.match(text, new RegExp(`URL: ${site.base}/target`));
-      assert.match(text, /HTTP durumu: 200/);
+      assert.match(text, /HTTP status: 200/);
     });
   }
-  test("alert ve confirm sayfayı kilitlemez", async () => {
+  test("alert and confirm do not block the page", async () => {
     const early = await read("/alert");
     assert.match(early.text, /before[\s\S]*after/);
-    assert.ok(early.seconds < 8, `${early.seconds} sn`);
+    assert.ok(early.seconds < 8, `${early.seconds} s`);
     const late = await read("/latealert");
     assert.match(late.text, /LATE\\_ALERT\\_TEXT/);
-    assert.ok(late.seconds < 8, `${late.seconds} sn`);
+    assert.ok(late.seconds < 8, `${late.seconds} s`);
   });
 });

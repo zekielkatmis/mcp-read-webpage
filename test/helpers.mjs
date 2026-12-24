@@ -2,13 +2,13 @@ import { execFileSync, spawn } from "node:child_process";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 
-// Başka bir derlemeyi denemek için READ_WEBPAGE_TEST_SERVER değişkenine yolunu yazın.
+// To test another build, set READ_WEBPAGE_TEST_SERVER to its path.
 const SERVER =
   process.env.READ_WEBPAGE_TEST_SERVER ?? fileURLToPath(new URL("../dist/index.js", import.meta.url));
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** MCP sunucusunu stdio üzerinden başlatır ve küçük bir istemci döndürür. */
+/** Starts the MCP server over stdio and returns a small client. */
 export async function startServer(env = {}) {
   const child = spawn(process.execPath, [SERVER], {
     env: { ...process.env, ...env },
@@ -63,7 +63,7 @@ export async function startServer(env = {}) {
   };
 }
 
-/** Verilen sürecin altındaki bütün süreçlerin kimliklerini döndürür. */
+/** Returns the ids of all processes below the given process. */
 export function descendants(rootPid) {
   const rows = execFileSync("ps", ["-axo", "pid=,ppid="])
     .toString()
@@ -129,7 +129,8 @@ const PAGES = {
     '<a href="/wiki/A_(b)">Paren</a> <a href="#sec">Anchor</a> <a href="javascript:void(0)">Script</a></p>' +
     '<a href="/camp-42"><img src="/a.png" alt=""></a>' +
     `<a href="/p/1"><div><img src="data:image/png;base64,${"A".repeat(100_000)}" alt="Phone X"></div>` +
-    "<h3>Brand Phone X</h3><div>4</div><div>449 TL</div></a>",
+    "<h3>Brand Phone X</h3><div>4</div><div>449 TL</div></a>" +
+    '<p><b>Acme</b><img src="/badge.png" alt="Official Seller">Lamp</p>',
   "/code":
     `${prose(5)}<pre>def f(x):\n    return x*2\n# not a heading</pre><pre>br1<br>br2</pre>` +
     '<pre><div>div1</div><div>div2</div></pre><pre><code class="language-js">a_b*c</code></pre>' +
@@ -161,7 +162,7 @@ const PAGES = {
   "/oneline": `<p>${"word ".repeat(30_000)}</p>`,
 };
 
-/** Test sayfalarını 127.0.0.1 üzerinde sunar. Gelen istekleri kaydeder. */
+/** Serves the test pages on 127.0.0.1 and records the requests. */
 export async function startSite() {
   const requests = [];
   const server = http.createServer((req, res) => {

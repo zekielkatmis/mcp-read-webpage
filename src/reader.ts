@@ -3,21 +3,21 @@ import { fence } from "./markdown.js";
 
 const NAV_TIMEOUT_MS = 30_000;
 
-// JS ile gelen içerik için en kısa bekleme. Ağ hâlâ meşgulse süre uzar.
+// Shortest wait for content that JavaScript adds. The wait is longer while the network is busy.
 const SETTLE_MS = 1_500;
 const NETWORK_IDLE_CAP_MS = 5_000;
 
-// Bundan geç çalışan meta refresh yönlendirmesi beklenmez.
+// A meta refresh with a longer delay than this is not followed.
 const MAX_REFRESH_DELAY_S = 5;
 
-// Bundan az metin çıkarsa sonuç şüpheli sayılır.
+// Less text than this makes the result suspicious.
 const THIN_TEXT = 50;
 
 export interface PageResult {
   title: string;
-  /** Sayfanın HTML'i. Metin yanıtlarında (JSON, XML, düz metin) boş kalır. */
+  /** HTML of the page. Empty for text responses (JSON, XML, plain text). */
   html: string;
-  /** Metin yanıtının değiştirilmemiş hali, kod bloğu içinde. */
+  /** Unchanged text response, inside a code block. */
   text: string;
   status: number;
   finalUrl: string;
@@ -36,8 +36,8 @@ interface Extracted {
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * Sayfanın içinde çalışır. Görünen içeriği ayrı bir belgeye kopyalar ve ana bölümü seçer.
- * Sayfanın kendi DOM'unu değiştirmez. Dışarıdan değişken kullanamaz.
+ * Runs inside the page. Copies the visible content to a separate document and picks the main part.
+ * Does not change the DOM of the page. Cannot use variables from outside.
  */
 function extractFromDom(): Extracted {
   const SKIP = new Set([
@@ -48,8 +48,8 @@ function extractFromDom(): Extracted {
   const squash = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
 
   /**
-   * Kod bloğunun metnini satırlarıyla çıkarır. <br> ve satır başına <div> kullanan blokları tanır.
-   * innerText kullanma: kapalı <details> içindeki blok için boş döner.
+   * Gets the text of a code block with its lines, also when it uses <br> or one <div> per line.
+   * Do not use innerText: it is empty for a block inside a closed <details>.
    */
   const codeText = (node: Node, keepHidden: boolean): string => {
     let out = "";
@@ -91,7 +91,7 @@ function extractFromDom(): Extracted {
     if (tag === "IMG") {
       const image = inert.createElement("img");
       const alt = squash(el.getAttribute("alt"));
-      // Kart metni zaten aynı adı taşıyorsa alternatif metni yineleme.
+      // Do not repeat the alt text if the card already contains the same name.
       const cardText = squash(el.closest("a")?.textContent);
       if (alt && !cardText.includes(alt)) image.setAttribute("alt", alt);
       return image;
@@ -136,7 +136,7 @@ function extractFromDom(): Extracted {
   };
 
   const textLength = (el: Element) => squash(el.textContent).length;
-  // Bağlantı metnini saymaz. Uzun menüler ana bölümü küçük göstermesin.
+  // Does not count link text, so that long menus do not make the main part look small.
   const proseLength = (el: Element) =>
     Array.from(el.querySelectorAll("a")).reduce((sum, a) => sum - textLength(a), textLength(el));
 
@@ -144,7 +144,7 @@ function extractFromDom(): Extracted {
   let body = document.body ? (copyOf(document.body, false) as HTMLElement | null) : null;
   let usedHidden = false;
   if (document.body && (!body || textLength(body) < 50)) {
-    // Bazı sayfalar gövdeyi, engellediğimiz bir stil dosyası yüklenene kadar gizler.
+    // Some pages hide the body until a stylesheet loads, and we block stylesheets.
     const full = copyOf(document.body, true) as HTMLElement | null;
     if (full && textLength(full) > (body ? textLength(body) : 0)) {
       body = full;
@@ -163,7 +163,7 @@ function extractFromDom(): Extracted {
     candidate !== null &&
     textLength(candidate) > 0 &&
     proseLength(candidate) >= proseLength(body) * 0.5 &&
-    // Sayfa başlığı bölümün dışındaysa bölüm sayfanın tamamını anlatmaz.
+    // If the page heading is outside the part, the part does not cover the page.
     (candidate.querySelector("h1") !== null || body.querySelector("h1") === null);
   const root = isMainContent ? candidate : body;
 
@@ -177,7 +177,7 @@ function extractFromDom(): Extracted {
   };
 }
 
-/** Sayfanın içinde çalışır. Başka adrese giden meta refresh varsa gecikmesini döndürür. */
+/** Runs inside the page. Returns the delay of a meta refresh that goes to another address. */
 function findMetaRefresh(): number | null {
   const meta = document.querySelector<HTMLMetaElement>('meta[http-equiv="refresh" i]');
   const match = /^\s*(\d+(?:\.\d+)?)\s*[;,]\s*(?:url\s*=\s*)?["']?(.+?)["']?\s*$/i.exec(meta?.content ?? "");
@@ -207,7 +207,7 @@ async function followMetaRefresh(page: Page): Promise<void> {
   if (page.url() !== before) await settle(page);
 }
 
-/** Okuma sırasında sayfa başka adrese geçerse yeni sayfayı okur. */
+/** If the page navigates away during the read, reads the new page. */
 async function extract(page: Page): Promise<Extracted> {
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -220,11 +220,11 @@ async function extract(page: Page): Promise<Extracted> {
   }
 }
 
-/** URL'yi açar. Başlığı, içeriği, HTTP durumunu ve son adresi döndürür. */
+/** Opens the URL. Returns the title, content, HTTP status and final address. */
 export async function readPage(page: Page, url: string): Promise<PageResult> {
   const warnings: string[] = [];
 
-  // Son ana sayfa yanıtını tutar. goto'nun yanıtı, JS yönlendirmesinden sonra eski kalır.
+  // Keeps the last main page response. The response from goto is outdated after a JS redirect.
   const main: { response?: HTTPResponse } = {};
   page.on("response", (response) => {
     const isRedirect = response.status() >= 300 && response.status() < 400 && !!response.headers()["location"];
@@ -241,19 +241,19 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
     if (!(err instanceof Error) || !main.response) throw err;
     if (/ERR_ABORTED/.test(err.message)) {
       throw new Error(
-        "Adres bir web sayfası değil (indirme veya boş yanıt): " +
-          `content-type ${contentType() || "yok"}, HTTP ${main.response.status()}.`
+        "This is not a web page (download or empty response): " +
+          `content-type ${contentType() || "none"}, HTTP ${main.response.status()}.`
       );
     }
     if (err.name !== "TimeoutError") throw err;
     timedOut = true;
-    warnings.push("sayfanın yüklenmesi bitmedi; içerik eksik olabilir.");
+    warnings.push("the page did not finish loading; content may be missing.");
   }
 
   const type = contentType();
   if (main.response && type && !/html/i.test(type)) {
     if (!/^text\/|json|xml|javascript|yaml/i.test(type)) {
-      throw new Error(`Adres bir web sayfası değil: content-type ${type}, HTTP ${main.response.status()}.`);
+      throw new Error(`This is not a web page: content-type ${type}, HTTP ${main.response.status()}.`);
     }
     return {
       title: "",
@@ -273,14 +273,14 @@ export async function readPage(page: Page, url: string): Promise<PageResult> {
   const found = await extract(page);
   if (found.length < THIN_TEXT) {
     warnings.push(
-      `neredeyse hiç metin yok (${found.length} karakter); sayfa boş, engellenmiş veya giriş istiyor olabilir.`
+      `almost no text (${found.length} characters); the page may be empty, blocked or behind a login.`
     );
   }
   if (found.usedHidden) {
-    warnings.push("sayfa, metnini gizli olarak işaretlemiş; gizli metin de eklendi.");
+    warnings.push("the page marks its text as hidden; the hidden text is included.");
   }
   if (found.omitted > 0) {
-    warnings.push(`yalnız <${found.root}> bölümü alındı; dışındaki ${found.omitted} karakter eklenmedi.`);
+    warnings.push(`only the <${found.root}> part is returned; ${found.omitted} characters outside it are left out.`);
   }
 
   return {

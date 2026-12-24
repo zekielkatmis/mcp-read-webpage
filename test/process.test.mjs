@@ -13,41 +13,41 @@ before(async () => {
 });
 after(() => site.close());
 
-// Her test kendi sunucusunu açar, bu yüzden birlikte çalışabilir.
-describe("süreç yönetimi", { concurrency: true }, () => {
-  test("yüklenmesi bitmeyen sayfanın gelen kısmı döner", async () => {
+// Each test starts its own server, so they can run together.
+describe("process handling", { concurrency: true }, () => {
+  test("returns what arrived when a page never finishes loading", async () => {
     const own = await startServer();
     try {
       const r = await own.read(`${site.base}/hang`);
       assert.equal(r.isError, false);
       assert.match(r.text, /HANG\\_TEXT/);
-      assert.match(r.text, /Uyarı: sayfanın yüklenmesi bitmedi/);
+      assert.match(r.text, /Warning: the page did not finish loading/);
     } finally {
       await own.stop();
     }
   });
 
-  test("takılan sayfa süre sınırında durur ve sonraki okuma çalışır", async () => {
+  test("a page that hangs stops at the time limit and the next read works", async () => {
     const own = await startServer({ READ_WEBPAGE_DEADLINE_MS: "6000" });
     try {
       const stuck = await own.read(`${site.base}/loop`);
       assert.equal(stuck.isError, true);
-      assert.ok(stuck.seconds < 12, `${stuck.seconds} sn`);
+      assert.ok(stuck.seconds < 12, `${stuck.seconds} s`);
       assert.match((await own.read(`${site.base}/ok`)).text, /OK\\_CONTENT/);
     } finally {
       await own.stop();
     }
   });
 
-  test("Chrome açılamazsa mesaj yol gösterir, sonraki açılıştan sonra boşta kapanma çalışır", async () => {
+  test("a failed start explains itself, and the idle shutdown works after the next start", async () => {
     const dir = mkdtempSync(join(tmpdir(), "read-webpage-"));
     const wrapper = join(dir, "chrome");
-    const real = process.env.PUPPETEER_EXECUTABLE_PATH ?? puppeteer.executablePath();
+    const real = process.env.PUPPETEER_EXECUTABLE_PATH ?? (await puppeteer.executablePath());
     const own = await startServer({ PUPPETEER_EXECUTABLE_PATH: wrapper, READ_WEBPAGE_IDLE_MS: "1500" });
     try {
       const failed = await own.read(`${site.base}/ok`);
       assert.equal(failed.isError, true);
-      assert.match(failed.text, /Chrome açılamadı[\s\S]*puppeteer browsers install chrome/);
+      assert.match(failed.text, /Chrome did not start[\s\S]*PUPPETEER_EXECUTABLE_PATH sets this path/);
 
       writeFileSync(wrapper, `#!/bin/sh\nexec "${real}" "$@"\n`);
       chmodSync(wrapper, 0o755);
@@ -62,12 +62,29 @@ describe("süreç yönetimi", { concurrency: true }, () => {
     }
   });
 
+  test("a missing Chrome is reported when downloads are turned off", async () => {
+    const cache = mkdtempSync(join(tmpdir(), "read-webpage-"));
+    const own = await startServer({
+      PUPPETEER_EXECUTABLE_PATH: undefined,
+      PUPPETEER_CACHE_DIR: cache,
+      PUPPETEER_SKIP_DOWNLOAD: "1",
+    });
+    try {
+      const r = await own.read(`${site.base}/ok`);
+      assert.equal(r.isError, true);
+      assert.match(r.text, /Chrome did not start: Could not find Chrome/);
+    } finally {
+      await own.stop();
+      rmSync(cache, { recursive: true });
+    }
+  });
+
   for (const [name, end] of [
     ["SIGKILL", (child) => child.kill("SIGKILL")],
     ["SIGHUP", (child) => child.kill("SIGHUP")],
-    ["istemci kapanınca", (child) => child.stdin.end()],
+    ["client disconnect", (child) => child.stdin.end()],
   ]) {
-    test(`${name}: sunucu ve Chrome geride kalmaz`, async () => {
+    test(`${name}: the server and Chrome do not stay behind`, async () => {
       const own = await startServer();
       await own.read(`${site.base}/ok`);
       const pids = [own.child.pid, ...descendants(own.child.pid)];

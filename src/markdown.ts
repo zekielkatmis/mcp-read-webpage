@@ -5,28 +5,31 @@ const turndown = new TurndownService({
   codeBlockStyle: "fenced",
 });
 
-/** Metni kod bloğuna alır. İşareti, metindeki en uzun ters tırnak dizisinden uzun tutar. */
+/** Puts text in a code block. The fence is longer than any backtick run in the text. */
 export function fence(text: string, language = ""): string {
   const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
   const mark = "`".repeat(longest + 1);
   return `${mark}${language}\n${text.replace(/\n$/, "")}\n${mark}`;
 }
 
-// Görseller hiç yüklenmez. Adresleri yer kaplar, yalnız alternatif metin kalır.
+// Images are never loaded and their addresses waste space, so only the alt text stays.
+// The spaces keep it apart from the words next to it.
 turndown.addRule("image", {
   filter: "img",
-  replacement: (_content, node) =>
-    ((node as HTMLElement).getAttribute("alt") ?? "").replace(/\s+/g, " ").trim(),
+  replacement: (_content, node) => {
+    const alt = ((node as HTMLElement).getAttribute("alt") ?? "").replace(/\s+/g, " ").trim();
+    return alt ? ` ${alt} ` : "";
+  },
 });
 
-// Ürün kartı gibi blok içeren bağlantıları tek satıra indirir.
+// Puts a link that wraps blocks, such as a product card, on one line.
 turndown.addRule("link", {
   filter: (node) => node.nodeName === "A" && !!node.getAttribute("href"),
   replacement: (content, node) => {
     const el = node as HTMLElement;
     const lines = content
       .split("\n")
-      .map((line) => line.replace(/^#{1,6}\s+/, "").trim())
+      .map((line) => line.replace(/^#{1,6}\s+/, "").replace(/ {2,}/g, " ").trim())
       .filter(Boolean);
     const label =
       [...new Set(lines)].join(" | ") ||
@@ -50,7 +53,7 @@ function span(cell: Element, name: string, max: number): number {
   return Math.min(Math.max(value || 1, 1), max);
 }
 
-/** Tabloyu hücre ızgarasına açar. colspan boş hücreyle, rowspan yinelenen değerle dolar. */
+/** Expands a table into a grid. colspan fills with empty cells, rowspan repeats the value. */
 function tableGrid(table: Element): string[][] {
   const rows = Array.from(table.querySelectorAll("tr"));
   const grid: string[][] = rows.map(() => []);
@@ -81,7 +84,7 @@ turndown.addRule("table", {
   filter: "table",
   replacement: (content, node) => {
     const el = node as HTMLElement;
-    // Yerleşim için kullanılan tabloyu düz içerik olarak bırak.
+    // Leave a table that is only used for layout as plain content.
     if (el.querySelector("table") || el.getAttribute("role") === "presentation") {
       return `\n\n${content}\n\n`;
     }
