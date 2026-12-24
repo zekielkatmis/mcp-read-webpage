@@ -1,6 +1,6 @@
 {
   "name": "mcp-read-webpage",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "mcpName": "io.github.zekielkatmis/read-webpage",
   "description": "MCP server that reads web pages, PDF files and video transcripts in headless Chrome and returns clean Markdown in parts that fit an agent's context",
   "license": "MIT",
