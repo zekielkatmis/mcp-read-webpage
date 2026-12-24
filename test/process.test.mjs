@@ -6,6 +6,9 @@ import { after, before, describe, test } from "node:test";
 import puppeteer from "puppeteer";
 import { descendants, isAlive, startServer, startSite, waitUntilDead } from "./helpers.mjs";
 
+// These tests replace Chrome with a shell script.
+const noShell = process.platform === "win32" && "needs a POSIX shell";
+
 let site;
 
 before(async () => {
@@ -39,7 +42,7 @@ describe("process handling", { concurrency: true }, () => {
     }
   });
 
-  test("a failed start explains itself, and the idle shutdown works after the next start", async () => {
+  test("a failed start explains itself, and the idle shutdown works after the next start", { skip: noShell }, async () => {
     const dir = mkdtempSync(join(tmpdir(), "read-webpage-"));
     const wrapper = join(dir, "chrome");
     const real = process.env.PUPPETEER_EXECUTABLE_PATH ?? (await puppeteer.executablePath());
@@ -56,6 +59,27 @@ describe("process handling", { concurrency: true }, () => {
       assert.ok(chrome.length > 0);
       assert.deepEqual(await waitUntilDead(chrome, 8_000), []);
       assert.equal(isAlive(own.child.pid), true);
+    } finally {
+      await own.stop();
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  test("a blocked sandbox and missing libraries are named", { skip: noShell }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "read-webpage-"));
+    const wrapper = join(dir, "chrome");
+    const own = await startServer({ PUPPETEER_EXECUTABLE_PATH: wrapper });
+    try {
+      for (const [complaint, advice] of [
+        ["[1:1:FATAL:zygote_host_impl_linux.cc] No usable sandbox! More text.", /No usable sandbox[\s\S]*google-chrome[\s\S]*READ_WEBPAGE_NO_SANDBOX=1/],
+        ["chrome: error while loading shared libraries: libnss3.so: not found", /libnss3\.so[\s\S]*--install-deps/],
+      ]) {
+        writeFileSync(wrapper, `#!/bin/sh\necho "${complaint}" >&2\nexit 1\n`);
+        chmodSync(wrapper, 0o755);
+        const r = await own.read(`${site.base}/ok`);
+        assert.equal(r.isError, true);
+        assert.match(r.text, advice);
+      }
     } finally {
       await own.stop();
       rmSync(dir, { recursive: true });
@@ -86,13 +110,17 @@ describe("process handling", { concurrency: true }, () => {
   ]) {
     test(`${name}: the server and Chrome do not stay behind`, async () => {
       const own = await startServer();
-      await own.read(`${site.base}/ok`);
-      const pids = [own.child.pid, ...descendants(own.child.pid)];
-      assert.ok(pids.length > 1);
-      end(own.child);
-      const left = await waitUntilDead(pids, 8_000);
-      left.forEach((pid) => process.kill(pid, "SIGKILL"));
-      assert.deepEqual(left, []);
+      try {
+        await own.read(`${site.base}/ok`);
+        const pids = [own.child.pid, ...descendants(own.child.pid)];
+        assert.ok(pids.length > 1);
+        end(own.child);
+        const left = await waitUntilDead(pids, 8_000);
+        left.forEach((pid) => process.kill(pid, "SIGKILL"));
+        assert.deepEqual(left, []);
+      } finally {
+        await own.stop();
+      }
     });
   }
 });

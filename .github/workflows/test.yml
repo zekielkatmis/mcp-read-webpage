@@ -24,18 +24,21 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build
       - name: First read on a clean system
-        continue-on-error: true
+        if: runner.os != 'Linux'
+        run: node test/first-read.mjs
+      # Ubuntu blocks the sandbox of a downloaded Chrome. The error must say so.
+      - name: First read on Ubuntu gives the reason
+        if: runner.os == 'Linux'
         run: |
-          cat > first-read.mjs <<'EOF'
-          import { startServer } from "./test/helpers.mjs";
-          const server = await startServer();
-          const result = await server.read("https://example.com/");
-          console.log(result.seconds, "s, error:", result.isError, "\n" + result.text);
-          await server.stop();
-          process.exit(result.isError ? 1 : 0);
-          EOF
-          node first-read.mjs
-      - name: Allow the Chrome sandbox
+          node test/first-read.mjs | tee result.txt || true
+          grep "No usable sandbox" result.txt
+      - name: First read with the installed Google Chrome
+        if: runner.os == 'Linux'
+        run: PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome node test/first-read.mjs
+      - name: First read without the sandbox
+        if: runner.os == 'Linux'
+        run: READ_WEBPAGE_NO_SANDBOX=1 node test/first-read.mjs
+      - name: Allow the Chrome sandbox for the tests
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: node --test test/*.test.mjs
+      - run: node --test --test-timeout=120000 test/*.test.mjs

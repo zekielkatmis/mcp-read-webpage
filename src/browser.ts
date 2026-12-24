@@ -1,5 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { addExtra } from "puppeteer-extra";
 import vanillaPuppeteer from "puppeteer";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
@@ -68,16 +72,37 @@ async function downloadChrome(): Promise<void> {
   }
 }
 
+/** Starts Chrome once more to read its own error text. The pipe connection hides that text. */
+async function chromeComplaint(path: string): Promise<string> {
+  const profile = await mkdtemp(join(tmpdir(), "read-webpage-"));
+  const args = [...LAUNCH_ARGS, "--headless", "--dump-dom", `--user-data-dir=${profile}`, "about:blank"];
+  try {
+    const stderr = await promisify(execFile)(path, args, { timeout: 10_000 }).then(
+      (done) => done.stderr,
+      (err: { stderr?: string }) => err.stderr ?? ""
+    );
+    const known = /No usable sandbox|Running as root without --no-sandbox[^\n]*|error while loading shared libraries[^\n]*/;
+    return known.exec(stderr)?.[0] ?? "";
+  } finally {
+    await rm(profile, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 /** Explains a failed start so that an agent or its user can fix it. */
 async function launchError(err: unknown): Promise<Error> {
-  const reason = errorText(err);
-  const path = await vanillaPuppeteer.executablePath().catch(() => "unknown");
+  const path = await vanillaPuppeteer.executablePath().catch(() => "");
+  const complaint = path && /closed|failed to launch/i.test(errorText(err)) ? await chromeComplaint(path) : "";
+  const reason = complaint || errorText(err);
   const advice = /sandbox/i.test(reason)
-    ? "This system does not allow the Chrome sandbox. In a container, set READ_WEBPAGE_NO_SANDBOX=1."
-    : process.env.PUPPETEER_EXECUTABLE_PATH
-      ? "PUPPETEER_EXECUTABLE_PATH sets this path. Correct it or remove the variable."
-      : "If this Chrome is damaged, delete its folder and call the tool again. The server then downloads it again.";
-  return new Error(`Chrome did not start: ${reason}\nChrome path: ${path}\n${advice}`);
+    ? "This system does not let this Chrome use its sandbox. " +
+      "On a desktop, install Google Chrome and set PUPPETEER_EXECUTABLE_PATH to it, for example /usr/bin/google-chrome. " +
+      "In a container, set READ_WEBPAGE_NO_SANDBOX=1."
+    : /shared libraries/i.test(reason)
+      ? "System libraries are missing. On Debian or Ubuntu, run: sudo npx puppeteer browsers install chrome --install-deps"
+      : process.env.PUPPETEER_EXECUTABLE_PATH
+        ? "PUPPETEER_EXECUTABLE_PATH sets this path. Correct it or remove the variable."
+        : "If this Chrome is damaged, delete its folder and call the tool again. The server then downloads it again.";
+  return new Error(`Chrome did not start: ${reason}\nChrome path: ${path || "unknown"}\n${advice}`);
 }
 
 /**

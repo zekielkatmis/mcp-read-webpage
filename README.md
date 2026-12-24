@@ -12,8 +12,8 @@ Markdown. It is made for AI agents.
 
 ## Install
 
-You need Node.js 22.12 or newer. The server is tested on macOS. It is not tested on Linux or
-Windows yet.
+You need Node.js 22.12 or newer. The server is tested on macOS, Linux (Ubuntu) and Windows. On
+Ubuntu, read [Linux](#linux) first.
 
 ### Claude Code
 
@@ -39,6 +39,21 @@ Add this to the MCP configuration of your client:
 The server uses its own copy of Chrome. If npm did not download it during the install, the
 first read downloads it. That read can take a minute. If your client stops waiting, call the
 tool again.
+
+### Linux
+
+Ubuntu 23.10 and newer do not let a downloaded Chrome use its sandbox. The first read then
+fails with `No usable sandbox`. Choose the fix for your system:
+
+- **Desktop:** install [Google Chrome](https://www.google.com/chrome/) and tell the server to
+  use it:
+
+  ```bash
+  claude mcp add -s user read-webpage -e PUPPETEER_EXECUTABLE_PATH=/usr/bin/google-chrome -- npx -y mcp-read-webpage
+  ```
+
+- **Container:** set `READ_WEBPAGE_NO_SANDBOX=1`. This turns off a protection against harmful
+  pages, so do not use it on a desktop.
 
 ## Tool
 

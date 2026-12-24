@@ -65,7 +65,11 @@ export async function startServer(env = {}) {
 
 /** Returns the ids of all processes below the given process. */
 export function descendants(rootPid) {
-  const rows = execFileSync("ps", ["-axo", "pid=,ppid="])
+  const [command, args] =
+    process.platform === "win32"
+      ? ["powershell", ["-NoProfile", "-Command", 'Get-CimInstance Win32_Process | % { "$($_.ProcessId) $($_.ParentProcessId)" }']]
+      : ["ps", ["-axo", "pid=,ppid="]];
+  const rows = execFileSync(command, args)
     .toString()
     .trim()
     .split("\n")
