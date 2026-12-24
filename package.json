@@ -1,6 +1,6 @@
 {
   "name": "mcp-read-webpage",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "MCP server that reads a web page in headless Chrome and returns clean Markdown in parts that fit an agent's context",
   "license": "MIT",
   "author": "zekielkatmis",
